@@ -15,12 +15,15 @@ import 'package:graba2z/Views/Product%20Folder/review_show_widget.dart';
 import 'package:html/parser.dart' as html_parser;
 
 import 'package:get/get.dart';
+import 'package:graba2z/Controllers/language_controller.dart';
 import 'package:graba2z/Api/Services/apiservices.dart';
 import 'package:graba2z/Configs/config.dart';
 import 'package:graba2z/Controllers/addtocart.dart';
 import 'package:graba2z/Controllers/favController.dart';
 import 'package:graba2z/Controllers/home_controller.dart';
+import 'package:graba2z/Controllers/loyalty_controller.dart';
 import 'package:graba2z/Utils/appextensions.dart';
+import 'package:graba2z/Utils/price_formatter.dart';
 import 'package:graba2z/Views/Home/Screens/Cart/cart.dart';
 import 'package:graba2z/Views/Product%20Folder/newProduct_card.dart';
 import 'package:html/parser.dart';
@@ -117,6 +120,10 @@ class _NewProductDetailsState extends State<NewProductDetails>
 
   HomeController _homeController = Get.put(HomeController());
   late TabController _tabController;
+  String _productNameEn = '';
+  String _productNameAr = '';
+  String _categoryNameAr = '';
+  String _subcategoryNameAr = '';
 
   final List<String> _tabs = [
     "Description",
@@ -517,7 +524,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
   double _discounted(double price, int percent) =>
       (price * (100 - percent)) / 100.0;
 
-  String _fmt(double v) => 'AED ${v.toStringAsFixed(2)}';
+  String _fmt(double v) => formatPriceForSelected(v);
 
   String _idOf(Map p) => (p['_id'] ?? '').toString();
 
@@ -605,20 +612,17 @@ class _NewProductDetailsState extends State<NewProductDetails>
 
   String _stockStatusFromMap(Map<String, dynamic> product,
       {String fallback = 'Unknown'}) {
-    final countedStock = product['countInStock'];
-    if (countedStock != null) {
-      return _toDouble(countedStock) > 0 ? 'In Stock' : 'Out of Stock';
-    }
-
+    // Prefer the explicit status field, exactly like the product card does.
     final explicit = _firstNonEmpty(
       product,
       const ['stockStatus', 'availability', 'status'],
     );
     if (explicit.isNotEmpty) return explicit;
 
-    final stock = product['stock'] ??
+    // Fallback: derive from quantity fields only when no status is provided.
+    final stock = product['countInStock'] ??
+        product['stock'] ??
         product['stockCount'] ??
-        product['countInStock'] ??
         product['quantity'] ??
         product['availableQuantity'] ??
         product['qty'];
@@ -699,7 +703,43 @@ class _NewProductDetailsState extends State<NewProductDetails>
     return fallback;
   }
 
-  String _optionLabel(dynamic option, List<String> preferredKeys) {
+    /// Map common color names to Arabic when Arabic is active
+  /// (API colorVariations carry no Arabic color names).
+  String _localizedColor(String color) {
+    final bool isAr = Get.isRegistered<LanguageController>() &&
+        Get.find<LanguageController>().isArabic;
+    if (!isAr) return color;
+    const Map<String, String> arColors = {
+      'black': 'أسود',
+      'white': 'أبيض',
+      'blue': 'أزرق',
+      'red': 'أحمر',
+      'green': 'أخضر',
+      'brown': 'بني',
+      'grey': 'رمادي',
+      'gray': 'رمادي',
+      'silver': 'فضي',
+      'gold': 'ذهبي',
+      'pink': 'وردي',
+      'purple': 'بنفسجي',
+      'orange': 'برتقالي',
+      'yellow': 'أصفر',
+      'beige': 'بيج',
+      'navy': 'كحلي',
+      'navy blue': 'كحلي',
+      'maroon': 'عنابي',
+      'teal': 'أخضر مزرق',
+      'cream': 'كريمي',
+      'transparent': 'شفاف',
+      'clear': 'شفاف',
+      'multi': 'متعدد الألوان',
+      'multicolor': 'متعدد الألوان',
+    };
+    final key = color.trim().toLowerCase();
+    return arColors[key] ?? color;
+  }
+
+String _optionLabel(dynamic option, List<String> preferredKeys) {
     final direct = _directOptionLabel(option, preferredKeys);
     return direct.isNotEmpty ? direct : 'Option';
   }
@@ -1266,8 +1306,18 @@ class _NewProductDetailsState extends State<NewProductDetails>
         ? forcedProductId!
         : _firstNonEmpty(product, const ['_id', 'id'],
             fallback: widget.productId);
-    widget.name =
-        _firstNonEmpty(product, const ['name', 'title'], fallback: widget.name);
+    final bool _isArName = Get.isRegistered<LanguageController>() &&
+        Get.find<LanguageController>().isArabic;
+    _productNameEn = _firstNonEmpty(product, const ['name', 'title'],
+        fallback: widget.name);
+    _productNameAr = _firstNonEmpty(product, const ['nameAr'],
+        fallback: '');
+    widget.name = _firstNonEmpty(
+        product,
+        _isArName
+            ? const ['nameAr', 'name', 'title']
+            : const ['name', 'title'],
+        fallback: widget.name);
     widget.brandName =
         _brandNameFromProduct(product, fallback: widget.brandName);
     widget.categoryName =
@@ -1276,6 +1326,43 @@ class _NewProductDetailsState extends State<NewProductDetails>
         _categoryIdFromProduct(product, fallback: widget.categoryId);
     widget.subcategoryName =
         _subcategoryNameFromProduct(product, fallback: widget.subcategoryName);
+    // Arabic category names: product API embeds category without nameAr,
+    // so look up from HomeController by ID (same as product card)
+    _categoryNameAr = '';
+    _subcategoryNameAr = '';
+    if (_isArName) {
+      try {
+        final hc = Get.find<HomeController>();
+        final catId = widget.categoryId;
+        // Try direct nameAr from product first
+        final prodCat = product['category'];
+        if (prodCat is Map && (prodCat['nameAr']?.toString().trim().isNotEmpty ?? false)) {
+          _categoryNameAr = prodCat['nameAr'].toString();
+        }
+        final prodSub = product['subcategory'] ?? product['subCategory'];
+        if (prodSub is Map && (prodSub['nameAr']?.toString().trim().isNotEmpty ?? false)) {
+          _subcategoryNameAr = prodSub['nameAr'].toString();
+        }
+        // Fallback: lookup by ID from loaded lists
+        if (_categoryNameAr.isEmpty && catId.isNotEmpty) {
+          for (final c in hc.category) {
+            if (c.sId == catId && (c.nameAr?.trim().isNotEmpty ?? false)) {
+              _categoryNameAr = c.nameAr!;
+              break;
+            }
+          }
+        }
+        // Subcategory lookup by name match (ID may differ)
+        if (_subcategoryNameAr.isEmpty && widget.subcategoryName.isNotEmpty) {
+          for (final s in hc.subcategory) {
+            if (s.name == widget.subcategoryName && (s.nameAr?.trim().isNotEmpty ?? false)) {
+              _subcategoryNameAr = s.nameAr!;
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+    }
     widget.sku =
         _firstNonEmpty(product, const ['sku', 'model'], fallback: widget.sku);
     widget.offerPrice = _firstNonEmpty(
@@ -1294,12 +1381,21 @@ class _NewProductDetailsState extends State<NewProductDetails>
         _stockCountFromMap(product, fallback: widget.stockCount);
     widget.description = _firstNonEmpty(
       product,
-      const ['description', 'longDescription'],
+      _isArName
+          ? const ['descriptionAr', 'description', 'longDescription']
+          : const ['description', 'longDescription'],
       fallback: widget.description,
     );
     widget.shortdesc = _firstNonEmpty(
       product,
-      const ['shortDescription', 'shortdesc', 'shortDesc'],
+      _isArName
+          ? const [
+              'shortDescriptionAr',
+              'shortDescription',
+              'shortdesc',
+              'shortDesc'
+            ]
+          : const ['shortDescription', 'shortdesc', 'shortDesc'],
       fallback: widget.shortdesc,
     );
     widget.images = _imagesFromProductMap(product, fallback: widget.images);
@@ -1623,7 +1719,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
       if (!mounted) return;
       setState(() => _reloadingVariationProductId = null);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Failed to load selected product')),
+        SnackBar(content: Text('product_detail_load_failed'.tr)),
       );
     }
   }
@@ -2364,11 +2460,25 @@ class _NewProductDetailsState extends State<NewProductDetails>
     }
   }
 
-  void _shareProduct() {
-    final productName = widget.name;
-    final productLink = "${Configss.baseUrl}/product/${widget.productId}";
-    final shareText = "Check out this product: $productName\n$productLink";
-    Share.share(shareText);
+  Future<void> _shareProduct() async {
+    // Share the website slug link, never the api. domain.
+    var productLink = Configss.websiteUrl;
+    try {
+      final res = await http
+          .get(Uri.parse(
+              '${Configss.baseUrl}/api/mobile/products/${widget.productId}'))
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final decoded = json.decode(res.body);
+        final data = decoded is Map ? (decoded['data'] ?? decoded) : null;
+        final slug = data is Map ? data['slug']?.toString() : null;
+        if (slug != null && slug.isNotEmpty) {
+          productLink =
+              '${Configss.websiteUrl}/product/${Uri.encodeComponent(slug)}';
+        }
+      }
+    } catch (_) {}
+    Share.share("Check out this product: ${widget.name}\n$productLink");
   }
 
   String _imageFromOption(dynamic option) {
@@ -2568,13 +2678,13 @@ class _NewProductDetailsState extends State<NewProductDetails>
     String priceText = '';
     if (cached != null) {
       final p = _basePrice(cached);
-      if (p > 0) priceText = 'AED ${p.toStringAsFixed(2)}';
+      if (p > 0) priceText = formatPriceForSelected(p);
     } else if (nestedProduct.isNotEmpty) {
       final p = _basePrice(nestedProduct);
-      if (p > 0) priceText = 'AED ${p.toStringAsFixed(2)}';
+      if (p > 0) priceText = formatPriceForSelected(p);
     } else if (map.isNotEmpty) {
       final p = _basePrice(map);
-      if (p > 0) priceText = 'AED ${p.toStringAsFixed(2)}';
+      if (p > 0) priceText = formatPriceForSelected(p);
     }
 
     return GestureDetector(
@@ -2632,7 +2742,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                   const SizedBox(height: 4),
                   Text(
                     priceText,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
                       color: kPrimaryColor,
@@ -2656,7 +2766,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
               right: 6,
               child: Container(
                 padding: const EdgeInsets.all(2),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: kPrimaryColor,
                   shape: BoxShape.circle,
                 ),
@@ -2696,9 +2806,9 @@ class _NewProductDetailsState extends State<NewProductDetails>
                     fontWeight: FontWeight.bold,
                     color: kdefblackColor,
                   ),
-              children: const [
-                TextSpan(text: 'Color:'),
-                TextSpan(text: 'Select Color'),
+              children: [
+                TextSpan(text: 'product_detail_color_label'.tr),
+                TextSpan(text: 'product_detail_select_color'.tr),
               ],
             ),
           ),
@@ -2723,7 +2833,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
 
                 return _buildColorOptionCard(
                   option: option,
-                  label: label,
+                  label: _localizedColor(label),
                   selected: selected,
                   onTap: () => _applyColorVariation(option, index),
                 );
@@ -2731,8 +2841,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
             ),
           ),
           const SizedBox(height: 10),
-          const Text(
-            'Select a color to view its image and price',
+          Text(
+            'product_detail_select_color_hint'.tr,
             style: TextStyle(
               fontSize: 13,
               color: kSecondaryColor,
@@ -2810,9 +2920,9 @@ class _NewProductDetailsState extends State<NewProductDetails>
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'AED',
-              style: TextStyle(
+            Text(
+              currencySymbolForSelected(),
+              style: const TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w800,
                 color: kdefblackColor,
@@ -2902,7 +3012,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
     final overlayState = Overlay.of(context, rootOverlay: true);
     if (overlayState == null) {
       Get.snackbar(
-        'Added to cart',
+        'product_added_to_cart'.tr,
         '',
         snackPosition: SnackPosition.BOTTOM,
         backgroundColor: Colors.black87,
@@ -2925,11 +3035,11 @@ class _NewProductDetailsState extends State<NewProductDetails>
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: const [
+                children: [
                   Icon(Icons.shopping_cart, color: Colors.white, size: 24),
                   SizedBox(width: 8),
                   Text(
-                    'Added to cart',
+                    'product_added_to_cart'.tr,
                     style: TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.bold,
@@ -2962,8 +3072,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
     if (overlayState == null) {
       log('⚠️ Overlay not available, using GetX snackbar');
       Get.snackbar(
-        'Bundle added',
-        '$itemCount items added to cart',
+        'product_detail_bundle_added'.tr,
+        'product_detail_items_added_to_cart'.trParams({'count': itemCount.toString()}),
         snackPosition: SnackPosition.BOTTOM,
         backgroundColor: Colors.black87,
         colorText: Colors.white,
@@ -3017,7 +3127,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '$itemCount items added to cart',
+                          'product_detail_items_added_to_cart'.trParams({'count': itemCount.toString()}),
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.bold,
@@ -3032,8 +3142,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
                             color: Colors.green.shade600,
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Text(
-                            'BUNDLE DISCOUNT',
+                          child: Text(
+                            'product_detail_bundle_discount'.tr,
                             style: TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.bold,
@@ -3087,7 +3197,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
     await cart.addItemInfo(
       CartOtherInfo(
         productId: widget.productId,
-        productName: widget.name,
+        productName: _productNameEn.isNotEmpty ? _productNameEn : widget.name,
+        productNameAr: _productNameAr,
         productImage: curImg,
         productPrice: curPrice,
         originalPrice: _toDouble(widget.price) > curPrice
@@ -3114,6 +3225,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
         CartOtherInfo(
           productId: id,
           productName: (p['name'] ?? 'Product').toString(),
+          productNameAr: (p['nameAr'] ?? '').toString(),
           productImage: _imgOf(p),
           productPrice: dp,
           originalPrice: op,
@@ -3322,11 +3434,37 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                 15.0.heightbox,
                                 GestureDetector(
                                   onTap: _shareProduct,
-                                  child: Image.asset(
-                                    "assets/icons/share.png",
-                                    width: 30,
-                                    height: 30,
-                                    color: kmediumblackColor,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: kPrimaryColor,
+                                      borderRadius: BorderRadius.circular(20),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.12),
+                                          blurRadius: 8,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.share,
+                                            size: 18, color: Colors.white),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'product_share'.tr,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],
@@ -3424,14 +3562,14 @@ class _NewProductDetailsState extends State<NewProductDetails>
                         AnimatedReadMoreText(
                           widget.name,
                           maxLines: 2,
-                          readMoreText: 'Read More',
-                          readLessText: 'Show Less',
+                          readMoreText: 'product_detail_read_more'.tr,
+                          readLessText: 'product_detail_show_less'.tr,
                           textStyle:
                               Theme.of(context).textTheme.titleMedium!.copyWith(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16,
                                   ),
-                          buttonTextStyle: const TextStyle(
+                          buttonTextStyle: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 14,
                             color: kPrimaryColor,
@@ -3443,7 +3581,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                         Row(
                           children: [
                             Text(
-                              'Category:',
+                              'product_detail_category_label'.tr,
                               style: Theme.of(context)
                                   .textTheme
                                   .titleMedium!
@@ -3451,9 +3589,18 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                       fontSize: 14, color: kSecondaryColor),
                             ),
                             Expanded(
-                              child: Text(
-                                ' ${widget.subcategoryName.isNotEmpty ? widget.subcategoryName : widget.categoryName}',
-                                // CHANGED: prefer subcategory, fallback to category
+                              child: Builder(builder: (_) {
+                                final String _displayCat =
+                                    (_subcategoryNameAr.trim().isNotEmpty)
+                                        ? _subcategoryNameAr
+                                        : (_categoryNameAr.trim().isNotEmpty
+                                            ? _categoryNameAr
+                                            : (widget.subcategoryName.isNotEmpty
+                                                ? widget.subcategoryName
+                                                : widget.categoryName));
+                                return Text(
+                                  ' $_displayCat',
+                                  // CHANGED: prefer subcategory, fallback to category
                                 style: Theme.of(context)
                                     .textTheme
                                     .titleMedium!
@@ -3461,7 +3608,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                         fontWeight: FontWeight.bold,
                                         fontSize: 14,
                                         color: kPrimaryColor),
-                              ),
+                                );
+                              }),
                             ),
                           ],
                         ),
@@ -3471,7 +3619,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                         Row(
                           children: [
                             Text(
-                              'Brand:',
+                              'product_detail_brand_label'.tr,
                               style: Theme.of(context)
                                   .textTheme
                                   .titleMedium!
@@ -3500,7 +3648,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                         Row(
                           children: [
                             Text(
-                              'SKU:',
+                              'product_detail_sku_label'.tr,
                               style: Theme.of(context)
                                   .textTheme
                                   .titleMedium!
@@ -3548,8 +3696,11 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                   Expanded(
                                     child: Text(
                                       widget.stockCount.isNotEmpty
-                                          ? ' Available in Stock (${widget.stockCount})'
-                                          : ' Available in Stock',
+                                          ? 'product_detail_available_stock'
+                                              .trParams({
+                                              'count': widget.stockCount
+                                            })
+                                          : 'product_detail_in_stock'.tr,
                                       style: Theme.of(context)
                                           .textTheme
                                           .titleMedium!
@@ -3583,30 +3734,30 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                 textBaseline: TextBaseline.alphabetic,
                                 children: [
                                   Text(
-                                    'AED ${offerDisplayPrice.toStringAsFixed(2)}',
-                                    style: const TextStyle(
+                                    formatPriceForSelected(offerDisplayPrice),
+                                    style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 18,
-                                        color: kredColor),
+                                        color: themePriceColor()),
                                   ),
                                   const SizedBox(width: 2),
                                   Text(
-                                    'VAT',
+                                    'product_detail_vat'.tr,
                                     style: TextStyle(
                                         fontWeight: FontWeight.normal,
                                         fontSize: 10,
-                                        color: kredColor.withOpacity(0.8)),
+                                        color: themePriceColor().withOpacity(0.8)),
                                   ),
                                   Padding(
                                     padding: const EdgeInsets.only(left: 8.0),
                                     child: Text(
-                                      'AED ${regularDisplayPrice.toStringAsFixed(2)}',
-                                      style: const TextStyle(
+                                      formatPriceForSelected(regularDisplayPrice),
+                                      style: TextStyle(
                                           decoration:
                                               TextDecoration.lineThrough,
                                           fontWeight: FontWeight.normal,
                                           fontSize: 12,
-                                          color: Colors.grey),
+                                          color: themeOldPriceColor()),
                                     ),
                                   ),
                                 ],
@@ -3617,25 +3768,25 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                 textBaseline: TextBaseline.alphabetic,
                                 children: [
                                   Text(
-                                    'AED ${regularDisplayPrice.toStringAsFixed(2)}',
-                                    style: const TextStyle(
+                                    formatPriceForSelected(regularDisplayPrice),
+                                    style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 18,
-                                        color: kdefblackColor),
+                                        color: themePriceColor()),
                                   ),
                                   const SizedBox(width: 2),
                                   Text(
-                                    'VAT',
+                                    'product_detail_vat'.tr,
                                     style: TextStyle(
                                         fontWeight: FontWeight.normal,
                                         fontSize: 10,
-                                        color: kdefblackColor.withOpacity(0.8)),
+                                        color: themePriceColor().withOpacity(0.8)),
                                   ),
                                 ],
                               );
                             } else {
-                              return const Text(
-                                'Price not available',
+                              return Text(
+                                'product_detail_price_unavailable'.tr,
                                 textAlign: TextAlign.right,
                                 style: TextStyle(
                                     fontWeight: FontWeight.bold,
@@ -3645,10 +3796,19 @@ class _NewProductDetailsState extends State<NewProductDetails>
                             }
                           },
                         ),
+                        Obx(() {
+                          if (!Get.isRegistered<LoyaltyController>()) return const SizedBox.shrink();
+                          final lc = Get.find<LoyaltyController>();
+                          final s = lc.settings.value;
+                          if (s == null || !s.isEnabled || !s.showOnProductPage) return const SizedBox.shrink();
+                          final est = (((double.tryParse(widget.offerPrice) ?? 0.0) > 0.001 && (double.tryParse(widget.offerPrice) ?? 0.0) < (double.tryParse(widget.price) ?? 0.0) ? (double.tryParse(widget.offerPrice) ?? 0.0) : (double.tryParse(widget.price) ?? 0.0)) * s.earnPointsPerAed).floor();
+                          if (est <= 0) return const SizedBox.shrink();
+                          return Padding(padding: const EdgeInsets.only(top: 4), child: Row(children: [Icon(Icons.stars, size: 14, color: kPrimaryColor), const SizedBox(width: 4), Text('loyalty_earn_hint'.trParams({'points': '$est', 'name': lc.pointsName}), style: TextStyle(fontSize: 12, color: kPrimaryColor))]));
+                        }),
                         10.0.heightbox,
                         _buildProductOptions(),
-                        const Text(
-                          "Key Features:",
+                        Text(
+                          "product_detail_key_features".tr,
                           style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.bold,
@@ -3664,8 +3824,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                   color: kdefblackColor,
                                 ),
                               )
-                            : const Text(
-                                'No description available.',
+                            : Text(
+                                'product_detail_no_description'.tr,
                                 style: TextStyle(
                                   fontWeight: FontWeight.normal,
                                   fontSize: 12,
@@ -3851,11 +4011,11 @@ class _NewProductDetailsState extends State<NewProductDetails>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 _actionButtonWithSvg(
-                                    _chat, "Chat\nWith Specialist", () {
+                                    _chat, 'product_detail_chat_specialist'.tr, () {
                                   requestCall();
                                 }),
                                 _actionButton(
-                                    Icons.phone_outlined, "Request a\nCallback",
+                                    Icons.phone_outlined, 'product_detail_request_callback'.tr,
                                     () {
                                   showModalBottomSheet(
                                     context: context,
@@ -3870,7 +4030,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                   );
                                 }),
                                 _actionButton(Icons.shield_outlined,
-                                    "Request Bulk\nPurchase", () {
+                                    'product_detail_request_bulk'.tr, () {
                                   Get.to(() => BulkPurchaceView());
                                 }),
                               ],
@@ -3886,12 +4046,12 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
-                                    children: const [
+                                    children: [
                                       Icon(Icons.local_offer,
                                           color: Colors.red),
                                       SizedBox(width: 8),
                                       Text(
-                                        "Get My Coupon",
+                                        "product_detail_get_coupon".tr,
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           color: Colors.red,
@@ -3902,8 +4062,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    "Free shipping when you spend AED500 & above.\n"
-                                    "Unlimited destinations in Dubai and Abu Dhabi",
+                                    "product_detail_free_shipping_note".tr +
+                                    "product_detail_free_shipping_destinations".tr,
                                     style: TextStyle(fontSize: 14),
                                   ),
                                   const SizedBox(height: 8),
@@ -3916,25 +4076,25 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                     onPressed: () {
                                       showCouponBottomSheet(context);
                                     },
-                                    child: const Text("Get My Coupon",
+                                    child: Text("product_detail_get_coupon".tr,
                                         style: TextStyle(color: Colors.black)),
                                   ),
                                 ],
                               ),
                             ),
                             const SizedBox(height: 20),
-                            _infoTile(Icons.local_shipping, "Express Delivery",
-                                "Free shipping when you spend AED500 & above.\nUnlimited destinations in Dubai and Abu Dhabi"),
+                            _infoTile(Icons.local_shipping, 'product_detail_express_delivery'.tr,
+                                'product_detail_express_delivery_desc'.tr),
                             const SizedBox(height: 12),
                             _infoTile(
                                 Icons.refresh,
-                                "Delivery & Returns Policy",
-                                "Delivery in remote areas will be considered as normal delivery which takes place with 1 working day delivery."),
+                                'product_detail_delivery_returns'.tr,
+                                'product_detail_delivery_returns_desc'.tr),
                             const SizedBox(height: 12),
                             _infoTile(
                                 Icons.verified_user,
-                                "Warranty Information",
-                                "Standard warranty applies as per manufacturer terms"),
+                                'product_detail_warranty'.tr,
+                                'product_detail_warranty_desc'.tr),
                             // NEW: Payment Methods section
                             const SizedBox(height: 19),
                             Container(
@@ -3955,8 +4115,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                       color: Colors.red.shade600,
                                       borderRadius: BorderRadius.circular(8),
                                     ),
-                                    child: const Text(
-                                      "Payment Methods :",
+                                    child: Text(
+                                      "product_detail_payment_methods".tr,
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
                                         fontWeight: FontWeight.bold,
@@ -4009,7 +4169,11 @@ class _NewProductDetailsState extends State<NewProductDetails>
                               fontSize: 14, fontWeight: FontWeight.bold),
                           indicatorSize: TabBarIndicatorSize.tab,
                           dividerColor: Colors.grey,
-                          tabs: _tabs.map((e) => Tab(text: e)).toList(),
+                          tabs: [
+                            Tab(text: 'product_detail_tab_description'.tr),
+                            Tab(text: 'product_detail_tab_more_info'.tr),
+                            Tab(text: 'product_detail_tab_reviews'.tr),
+                          ],
                         ),
                         Builder(
                           builder: (_) {
@@ -4049,7 +4213,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
 
                         20.0.heightbox,
                         Text(
-                          'Related Products',
+                          'product_detail_related_products'.tr,
                           style: Theme.of(context)
                               .textTheme
                               .titleMedium!
@@ -4156,7 +4320,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                         child: Padding(
                           padding: defaultPadding(),
                           child: Text(
-                            'Order By WhatsApp',
+                            'product_detail_order_whatsapp'.tr,
                             style: TextStyle(
                               color: kdefwhiteColor,
                               fontSize: 12,
@@ -4177,8 +4341,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
                       onTap: () async {
                         if (isOutOfStock) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('This item is out of stock.'),
+                            SnackBar(
+                              content: Text('product_detail_out_of_stock_msg'.tr),
                               duration: Duration(seconds: 2),
                             ),
                           );
@@ -4212,7 +4376,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
                           cart.addItemInfo(
                               CartOtherInfo(
                                 productId: widget.productId,
-                                productName: widget.name,
+                                productName: _productNameEn.isNotEmpty ? _productNameEn : widget.name,
+                                productNameAr: _productNameAr,
                                 productImage: productImageForCart,
                                 productPrice: (offerP > 0) ? offerP : regularP,
                                 originalPrice: regularP >
@@ -4235,7 +4400,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                           child: Padding(
                             padding: defaultPadding(),
                             child: Text(
-                              isOutOfStock ? 'OUT OF STOCK' : 'ADD TO CART',
+                              isOutOfStock ? 'product_detail_out_of_stock_btn'.tr : 'product_detail_add_to_cart_btn'.tr,
                               style: TextStyle(
                                 color: kdefwhiteColor,
                                 fontSize: 12,
@@ -4259,12 +4424,12 @@ class _NewProductDetailsState extends State<NewProductDetails>
       log('StackTrace: $stackTrace');
       log('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
       return Scaffold(
-        appBar: AppBar(title: Text("Error")),
+        appBar: AppBar(title: Text("product_error_title".tr)),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(16.0),
             child: Text(
-              "An error occurred while building this page. Please try again.\n\nError: $e",
+              "product_detail_build_error".trParams({"error": e.toString()}),
               textAlign: TextAlign.center,
             ),
           ),
@@ -4279,13 +4444,13 @@ class _NewProductDetailsState extends State<NewProductDetails>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text("Product Description",
+          Text("product_detail_description_title".tr,
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           const SizedBox(height: 8),
           Html(
             data: widget.description.isNotEmpty
                 ? widget.description
-                : '<p>No description available.</p>',
+                : '<p>${'product_detail_no_description'.tr}</p>',
             style: {
               "body": Style(
                 fontSize: FontSize(14),
@@ -4335,8 +4500,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            "More Information",
+          Text(
+            "product_detail_more_info".tr,
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
@@ -4359,7 +4524,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                     color: Colors.grey.shade100,
                     padding: const EdgeInsets.all(10),
                     child: Text(
-                      'Brand',
+                      'product_title_brand'.tr,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -4376,7 +4541,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                     color: Colors.grey.shade100,
                     padding: const EdgeInsets.all(10),
                     child: Text(
-                      'Model Number',
+                      'product_detail_model_number'.tr,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -4392,7 +4557,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                     color: Colors.grey.shade100,
                     padding: const EdgeInsets.all(10),
                     child: Text(
-                      'Category',
+                      'product_title_category'.tr,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -4409,7 +4574,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                     color: Colors.grey.shade100,
                     padding: const EdgeInsets.all(10),
                     child: Text(
-                      'Specifications',
+                      'product_detail_specifications'.tr,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -4423,7 +4588,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                         )
                       : Container(
                           padding: const EdgeInsets.all(10),
-                          child: Text('No Data Available')),
+                          child: Text('product_detail_no_data'.tr)),
                 ],
               )
             ],
@@ -4499,7 +4664,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 Container(
-                  decoration: const BoxDecoration(color: kPrimaryColor),
+                  decoration: BoxDecoration(color: kPrimaryColor),
                   child: TextButton(
                     onPressed: () async {
                       final result = await showModalBottomSheet<bool>(
@@ -4517,7 +4682,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                         await _onReviewAdded();
                       }
                     },
-                    child: const Text('Add Review',
+                    child: Text('product_detail_add_review'.tr,
                         style: TextStyle(color: Colors.white)),
                   ),
                 ),
@@ -4547,7 +4712,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                       }),
                     ),
                     const SizedBox(height: 4),
-                    Text('$totalReviews Product Ratings'),
+                    Text('product_detail_ratings_count'.trParams({'count': totalReviews.toString()})),
                   ],
                 ),
               ],
@@ -4565,7 +4730,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                           height: 16,
                           width: 16,
                           child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Text('Load more reviews'),
+                      : Text('product_detail_load_more_reviews'.tr),
                 ),
               ),
           ],
@@ -4958,7 +5123,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
             children: [
               Expanded(
                 child: Text(
-                  "Frequently Bought Together",
+                  "product_detail_frequently_bought".tr,
                   softWrap: true,
                   style: const TextStyle(
                       fontSize: 18,
@@ -4973,7 +5138,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                 decoration: BoxDecoration(
                     color: Colors.red.shade600,
                     borderRadius: BorderRadius.circular(999)),
-                child: const Text("25% OFF BUNDLE",
+                child: Text("product_detail_bundle_off".tr,
                     style: TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
@@ -5038,7 +5203,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                         decoration: BoxDecoration(
                             color: const Color(0xFFFEF3C7),
                             borderRadius: BorderRadius.circular(999)),
-                        child: const Text("Current Item",
+                        child: Text("product_detail_current_item".tr,
                             style: TextStyle(
                                 fontSize: 11, color: Color(0xFF92400E))),
                       ),
@@ -5121,7 +5286,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                 decoration: BoxDecoration(
                                     color: const Color(0xFFFEF3C7),
                                     borderRadius: BorderRadius.circular(999)),
-                                child: const Text("Save 25%",
+                                child: Text("product_detail_save_25".tr,
                                     style: TextStyle(
                                         fontSize: 10,
                                         color: Color(0xFFB91C1C),
@@ -5130,7 +5295,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                             ],
                           ),
                           const SizedBox(height: 4),
-                          Text("You save ${_fmt(savings)}",
+                          Text("product_detail_you_save".trParams({"amount": _fmt(savings)}),
                               style: const TextStyle(
                                   color: Color(0xFF16A34A),
                                   fontSize: 12,
@@ -5151,8 +5316,8 @@ class _NewProductDetailsState extends State<NewProductDetails>
                                     decoration: TextDecoration.lineThrough,
                                   ),
                                 ),
-                                const Text(
-                                  "Already discounted",
+                                Text(
+                                  "product_detail_already_discounted".tr,
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: Color(0xFF2563EB), // blue-600
@@ -5187,7 +5352,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                   runSpacing: 2,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Text("Bundle price: ",
+                    Text("product_detail_bundle_price".tr,
                         style:
                             TextStyle(fontSize: 16, color: Color(0xFF374151))),
                     Text(_fmt(t.discountedTotal),
@@ -5204,13 +5369,13 @@ class _NewProductDetailsState extends State<NewProductDetails>
                   ],
                 ),
                 if (t.savings > 0)
-                  Text("You save ${_fmt(t.savings)} with bundle discount!",
+                  Text("product_detail_bundle_save_msg".trParams({"amount": _fmt(t.savings)}),
                       style: const TextStyle(
                           color: Color(0xFFB91C1C),
                           fontSize: 12,
                           fontWeight: FontWeight.w600)),
                 Text(
-                  "For ${t.selectedCount} item${t.selectedCount != 1 ? "s" : ""}",
+                  "product_detail_bundle_for_items".trParams({"count": t.selectedCount.toString()}),
                   style:
                       const TextStyle(fontSize: 12, color: Color(0xFF4B5563)),
                 ),
@@ -5237,7 +5402,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            "Add all ${t.selectedCount} to Cart",
+                            "product_detail_add_all_to_cart".trParams({"count": t.selectedCount.toString()}),
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.w600,
@@ -5255,7 +5420,7 @@ class _NewProductDetailsState extends State<NewProductDetails>
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
-                              "Save ${_fmt(t.savings)}",
+                              "product_detail_save_amount".trParams({"amount": _fmt(t.savings)}),
                               style: TextStyle(
                                 color: Colors.red.shade600,
                                 fontSize: 11,

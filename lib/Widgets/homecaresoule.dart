@@ -1,12 +1,16 @@
 import 'dart:convert';
+import 'package:get/get.dart';
 import 'package:graba2z/Configs/config.dart';
 import 'package:graba2z/Utils/appextensions.dart';
 import 'package:graba2z/Utils/image_helper.dart';
 import '../Utils/packages.dart';
 import 'package:http/http.dart' as http;
 
+import '../Views/Home/Screens/Shop Screen/Shop.dart';
 import '../Views/Home/Screens/banner redirect/bannerredirect.dart';
 import '../Views/Home/Screens/Deals Screen/dealsview.dart';
+import 'package:graba2z/Utils/product_link_opener.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class ImageCarouselSlider extends StatefulWidget {
   const ImageCarouselSlider({super.key});
@@ -54,7 +58,7 @@ class ImageCarouselSliderState extends State<ImageCarouselSlider> {
                 item['isActive'] == true)
             .map<Map<String, dynamic>>((item) => {
                   "image": item['image'] ?? "",
-                  "redirect_url": item['buttonLink'] ?? "",
+                  "redirect_url": resolveHeroLink(item),
                 })
             .toList();
       } else {
@@ -66,6 +70,23 @@ class ImageCarouselSliderState extends State<ImageCarouselSlider> {
     }
 
     return banners;
+  }
+
+  // Backend guide resolver: link vs buttonLink, /shop is default.
+  static String resolveHeroLink(Map item) {
+    final link = (item['link'] ?? '').toString().trim();
+    final buttonLink = (item['buttonLink'] ?? '').toString().trim();
+    bool isDefaultShop(String v) => v == '/shop';
+    if (link.isNotEmpty && buttonLink.isNotEmpty) {
+      if (link != buttonLink && !isDefaultShop(buttonLink)) return buttonLink;
+      if (isDefaultShop(link) && !isDefaultShop(buttonLink)) return buttonLink;
+      if (isDefaultShop(buttonLink) && !isDefaultShop(link)) return link;
+      return link;
+    }
+    if (link.isNotEmpty) return link;
+    if (buttonLink.isNotEmpty) return buttonLink;
+    // Admin ne koi link nahi lagaya: banner clickable nahi.
+    return '';
   }
 
   String extractLastWord(String link) {
@@ -117,39 +138,91 @@ class ImageCarouselSliderState extends State<ImageCarouselSlider> {
             final imageUrl = banner['image'] ?? "";
 
             return GestureDetector(
-              onTap: () {
-                final link = banner['redirect_url'] ?? "";
-                final name = extractLastWord(link);
-
+              onTap: () async {
+                final link = (banner['redirect_url'] ?? "").toString().trim();
+                // No link set by admin (or admin-panel link): banner does
+                // nothing, never send the customer to the admin side.
+                if (link.isEmpty || link == '/' || link.contains('/admin')) {
+                  return;
+                }
                 debugPrint("Banner link: $link");
-
-                // Check if link contains "offers/" or "/offers/" - redirect to deals page
+                if (await openProductLinkInApp(link)) return;
+                if (!mounted) return;
+                final uri = Uri.tryParse(link);
+                final categoryParam = uri?.queryParameters['category'];
+                if (categoryParam != null && categoryParam.isNotEmpty) {
+                  Get.to(() => bannerProduct(
+                        brandname: categoryParam,
+                        displayTitle: categoryParam,
+                      ));
+                  return;
+                }
+                final brand = uri?.queryParameters['brand'];
+                if (brand != null && brand.isNotEmpty) {
+                  Get.to(() => bannerProduct(
+                        brandname: brand,
+                        displayTitle: brand,
+                      ));
+                  return;
+                }
                 if (link.contains("offers/") || link.contains("/offers/")) {
-                  // Extract slug from offers link (e.g., "offers/ramadan-offers" -> "ramadan-offers")
-                  String offerSlug = "";
-                  if (link.contains("/offers/")) {
-                    offerSlug = link.split("/offers/").last.split("?").first;
-                  } else {
-                    offerSlug = link.split("offers/").last.split("?").first;
-                  }
-                  // Remove any trailing slashes
-                  offerSlug = offerSlug.replaceAll("/", "");
-
-                  debugPrint("Offer slug: $offerSlug");
-
+                  final offerSlug = link
+                      .split("/offers/")
+                      .last
+                      .split("?")
+                      .first
+                      .replaceAll("/", "");
                   Navigator.push(context, MaterialPageRoute(builder: (context) {
                     return offerDeals(
                       slug: offerSlug,
-                      displayTitle: offerSlug.replaceAll("-", " ").split(' ').map((word) => word.isNotEmpty ? '${word[0].toUpperCase()}${word.substring(1)}' : '').join(' '),
+                      displayTitle: offerSlug
+                          .replaceAll("-", " ")
+                          .split(' ')
+                          .map((word) => word.isNotEmpty
+                              ? '${word[0].toUpperCase()}${word.substring(1)}'
+                              : '')
+                          .join(' '),
                     );
                   }));
-                } else {
-                  Navigator.push(context, MaterialPageRoute(builder: (context) {
-                    return bannerProduct(
-                      brandname: name,
-                      displayTitle: name,
-                    );
-                  }));
+                  return;
+                }
+                final searchTerm = uri?.queryParameters['search'];
+                if (searchTerm != null && searchTerm.isNotEmpty) {
+                  Get.to(() => bannerProduct(
+                        brandname: searchTerm,
+                        displayTitle: searchTerm,
+                      ));
+                  return;
+                }
+                if (link.contains("/product-category/")) {
+                  final subParts = link
+                      .split('?')
+                      .first
+                      .split("/product-category/")
+                      .last
+                      .split("/")
+                      .where((e) => e.isNotEmpty)
+                      .toList();
+                  if (subParts.isNotEmpty) {
+                    Get.to(() => bannerProduct(
+                          brandname: subParts.last,
+                          displayTitle: subParts.last,
+                        ));
+                    return;
+                  }
+                }
+                if (uri != null &&
+                    (uri.path == '/shop' || uri.path.endsWith('/shop'))) {
+                  Get.to(() => Shop(
+                        id: '2',
+                        parentType: '',
+                        displayTitle: 'shop_all_products'.tr,
+                      ));
+                  return;
+                }
+                if (uri != null &&
+                    (uri.scheme == 'http' || uri.scheme == 'https')) {
+                  launchUrl(uri, mode: LaunchMode.externalApplication);
                 }
               },
               child: Container(
@@ -168,8 +241,9 @@ class ImageCarouselSliderState extends State<ImageCarouselSlider> {
                   ),
                   errorWidget: (context, url, error) => Column(
                     mainAxisAlignment: MainAxisAlignment.center,
-                    children: const [
-                      Text("No image", style: TextStyle(color: Colors.red)),
+                    children: [
+                      Text('home_no_image'.tr,
+                          style: const TextStyle(color: Colors.red)),
                       SizedBox(height: 10),
                       Icon(Icons.error, color: Colors.red),
                     ],
@@ -199,7 +273,7 @@ class ImageCarouselSliderState extends State<ImageCarouselSlider> {
             ? AnimatedSmoothIndicator(
                 activeIndex: _currentIndex,
                 count: bannerList.length,
-                effect: const WormEffect(
+                effect: WormEffect(
                   dotHeight: 8,
                   dotWidth: 8,
                   activeDotColor: kPrimaryColor,

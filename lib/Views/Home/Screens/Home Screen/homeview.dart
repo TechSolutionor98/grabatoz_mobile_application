@@ -3,9 +3,12 @@ import 'package:get/get.dart';
 import 'package:graba2z/Controllers/addtocart.dart';
 import 'package:graba2z/Controllers/brand_controller.dart';
 import 'package:graba2z/Controllers/homeSliderController.dart';
+import 'package:graba2z/Controllers/productcontroller.dart';
 import 'package:graba2z/Controllers/home_controller.dart';
+import 'package:graba2z/Controllers/language_controller.dart';
 import 'package:graba2z/Utils/appextensions.dart';
 import 'package:graba2z/Utils/image_helper.dart';
+import 'package:graba2z/Utils/product_link_opener.dart';
 import 'package:graba2z/Views/Home/Screens/Deals%20Screen/dealsview.dart';
 import 'package:graba2z/Views/Home/Screens/Search%20Screen/searchscreensecond.dart';
 import 'package:graba2z/Views/Home/Screens/banner%20redirect/bannerredirect.dart';
@@ -25,6 +28,14 @@ import 'package:graba2z/Api/Models/category_slider_item.dart';
 import 'package:graba2z/Controllers/dynamic_section_controller.dart';
 import 'package:graba2z/Widgets/HomeSections/home_section_builder.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:graba2z/Controllers/loyalty_controller.dart';
+import 'package:graba2z/Controllers/country_controller.dart';
+import 'package:graba2z/Widgets/country_selector.dart';
+import 'package:graba2z/Controllers/theme_controller.dart';
+import 'package:graba2z/Widgets/theme_logo.dart';
+import 'package:graba2z/Views/Chat/grab_assistant_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class HomeScreenView extends StatefulWidget {
   const HomeScreenView({super.key});
@@ -35,7 +46,20 @@ class HomeScreenView extends StatefulWidget {
 
 enum RedirectType { brand, category, none }
 
-class _HomeScreenViewState extends State<HomeScreenView> {
+class _HomeScreenViewState extends State<HomeScreenView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _chatBounceController =
+      AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  )..repeat(reverse: true);
+  late final Animation<double> _chatBounce = Tween<double>(
+    begin: 0,
+    end: -8,
+  ).animate(CurvedAnimation(
+    parent: _chatBounceController,
+    curve: Curves.easeInOut,
+  ));
   final HomeController _homeController = Get.put(HomeController());
   final BrandController _brandController = Get.put(BrandController());
   final DynamicSectionController _dynamicSectionController =
@@ -58,6 +82,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
 
   final ScrollController _brandsScrollController = ScrollController();
   bool _brandsAutoLoopStarted = false;
+  bool _showChatBubble = true;
   double _brandStepExtent = 0.0; // one-slot step
   double _brandLoopSpan = 0.0; // full cycle width
   bool _brandsCentered = false; // center only once
@@ -66,8 +91,13 @@ class _HomeScreenViewState extends State<HomeScreenView> {
   void initState() {
     super.initState();
     _sliderController.homeCategorySlider();
-    _homeController.fetchFeaturedProducts(
-        fetchLimit: homeScreenSectionFetchLimit);
+    _homeController
+        .fetchFeaturedProducts(fetchLimit: homeScreenSectionFetchLimit)
+        .then((_) {
+      // Home products/banners are in: preload Shop into the 5-minute
+      // cache so the Shop tab opens instantly.
+      ShopController().fetchProducts(id: '2', parentType: '');
+    });
     _brandController.fetchProductsForBrand(_hpSectionBrandId,
         brandNameForLog: 'HP Home Section',
         fetchLimit: homeScreenSectionFetchLimit);
@@ -93,12 +123,38 @@ class _HomeScreenViewState extends State<HomeScreenView> {
 
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _startBrandsAutoScroll());
+
+    // Loyalty: show any pending points announcement once per session.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        if (!Get.isRegistered<LoyaltyController>()) return;
+        final controller = Get.find<LoyaltyController>();
+        if (controller.announcementsShownThisSession) return;
+        final prefs = await SharedPreferences.getInstance();
+        final token = prefs.getString('token') ?? '';
+        if (token.isEmpty) return;
+        final ann = await controller.checkAnnouncements();
+        if (!ann.hasAny) return;
+        controller.announcementsShownThisSession = true;
+        Get.snackbar(
+          'loyalty_earned_title'.tr,
+          'loyalty_earned_body'.trParams(
+              {'points': '${ann.totalPoints}', 'name': controller.pointsName}),
+          snackPosition: SnackPosition.TOP,
+          backgroundColor: kPrimaryColor,
+        );
+        await controller.ackAnnouncements();
+      } catch (_) {
+        // Announcements are best-effort; never block the home screen.
+      }
+    });
   }
 
   @override
   void dispose() {
     _scrollController.dispose();
     _brandsScrollController.dispose();
+    _chatBounceController.dispose();
     super.dispose();
   }
 
@@ -198,10 +254,17 @@ class _HomeScreenViewState extends State<HomeScreenView> {
       final link = item.redirectUrl!.trim();
       final uri = Uri.tryParse(link);
 
+      if (link.contains('/admin')) {
+        // Admin-panel link: customer ko admin side par kabhi nahi bhejna.
+        return;
+      }
       if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
         if (link.contains('/product-category/') ||
+            link.contains('/product/') ||
             link.contains('/offers/') ||
-            link.contains('?brand=')) {
+            link.contains('?brand=') ||
+            link.contains('?category=') ||
+            link.contains('?search=')) {
           _navigateInternalLink(link, item.name);
         } else {
           launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -210,10 +273,12 @@ class _HomeScreenViewState extends State<HomeScreenView> {
         _navigateInternalLink(link, item.name);
       }
     } else {
-      final categoryTargetId = (item.slug != null && item.slug!.trim().isNotEmpty)
-          ? item.slug!.trim()
-          : (item.id != null && item.id!.trim().isNotEmpty)
-              ? item.id!.trim()
+      // ID first: catalogue category fields are IDs, slugs of
+      // subcategories (mobile-accessories) don't match them.
+      final categoryTargetId = (item.id != null && item.id!.trim().isNotEmpty)
+          ? item.id!.trim()
+          : (item.slug != null && item.slug!.trim().isNotEmpty)
+              ? item.slug!.trim()
               : generateSlug(item.name ?? '');
 
       Get.to(() => bannerProduct(
@@ -223,9 +288,28 @@ class _HomeScreenViewState extends State<HomeScreenView> {
     }
   }
 
-  void _navigateInternalLink(String link, String? fallbackTitle) {
+  Future<void> _navigateInternalLink(
+      String link, String? fallbackTitle) async {
+    // No link set by admin (or admin-panel link): banner does nothing,
+    // never send the customer to the admin side.
+    final trimmed = link.trim();
+    if (trimmed.isEmpty ||
+        trimmed == '/' ||
+        trimmed.contains('/admin')) {
+      return;
+    }
+    // Product links open inside the app, not on the website (same as chat).
+    if (await openProductLinkInApp(link)) return;
     final uri = Uri.tryParse(link);
     final brand = uri?.queryParameters['brand'];
+    final categoryParam = uri?.queryParameters['category'];
+    if (categoryParam != null && categoryParam.isNotEmpty) {
+      Get.to(() => bannerProduct(
+            brandname: categoryParam,
+            displayTitle: fallbackTitle ?? categoryParam,
+          ));
+      return;
+    }
 
     if (brand != null && brand.isNotEmpty) {
       Get.to(() => bannerProduct(
@@ -263,6 +347,24 @@ class _HomeScreenViewState extends State<HomeScreenView> {
       Get.to(() => offerDeals(
             slug: offerSlug,
             displayTitle: displayTitle,
+          ));
+      return;
+    }
+
+    final searchTerm = uri?.queryParameters['search'];
+    if (searchTerm != null && searchTerm.isNotEmpty) {
+      Get.to(() => bannerProduct(
+            brandname: searchTerm,
+            displayTitle: fallbackTitle ?? searchTerm,
+          ));
+      return;
+    }
+
+    if (uri != null && (uri.path == '/shop' || uri.path.endsWith('/shop'))) {
+      Get.to(() => Shop(
+            id: '2',
+            parentType: '',
+            displayTitle: 'shop_all_products'.tr,
           ));
       return;
     }
@@ -405,7 +507,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
   void _showAddedToCartPopup() {
     showGeneralDialog(
       context: context,
-      barrierLabel: 'Added to cart',
+      barrierLabel: 'home_added_to_cart'.tr,
       barrierDismissible: false,
       barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 200),
@@ -423,11 +525,11 @@ class _HomeScreenViewState extends State<HomeScreenView> {
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: const [
+                children: [
                   Icon(Icons.shopping_cart, color: Colors.white, size: 24),
                   SizedBox(width: 8),
                   Text(
-                    'Added to cart',
+                    'home_added_to_cart'.tr,
                     style: TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.bold,
@@ -497,6 +599,83 @@ class _HomeScreenViewState extends State<HomeScreenView> {
   Widget build(BuildContext context) {
     return Scaffold(
       drawer: buildCategoryDrawer(),
+      // Grab Assistant chat (same AI agent as the website).
+      floatingActionButton: AnimatedBuilder(
+        animation: _chatBounce,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(0, _chatBounce.value),
+          child: child,
+        ),
+        child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_showChatBubble)
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.12),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'chat_bubble_label'.tr,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1C1C1C),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: () => setState(() => _showChatBubble = false),
+                    child: const Icon(Icons.close,
+                        size: 18, color: Color(0xFF666666)),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: () => Get.to(() => const GrabAssistantScreen()),
+            child: Container(
+              width: 60,
+              height: 60,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white,
+                border: Border.all(color: kPrimaryColor, width: 3),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.15),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(7),
+                child: Image.network(
+                  Configss.assistantLogoUrl,
+                  errorBuilder: (context, error, stackTrace) => Icon(
+                    Icons.chat_bubble_outline,
+                    color: kPrimaryColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+        ),
+      ),
       appBar: CustomAppBar(
           // Show Drawer Menu
           showLeading: true,
@@ -512,15 +691,53 @@ class _HomeScreenViewState extends State<HomeScreenView> {
           ),
 
           // Change: always show logo on Home
-          titleWidget: Image.asset(
-            AppImages.logoicon,
+          titleWidget: ThemeLogo(
+            fallbackAsset: 'assets/images/logoicon.png',
             width: 100,
-            height: 100,
-            color: kdefwhiteColor,
           ),
           actionicon: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // Country / currency shortcut on Home (owner request): the
+              // selected country's flag, opening the same selector as the
+              // Settings 'Country / Currency' row.
+              Obx(() {
+                if (!Get.isRegistered<CountryController>()) {
+                  return const SizedBox.shrink();
+                }
+                final selected =
+                    Get.find<CountryController>().selectedCountry.value;
+                final flagSvg = selected?.flagSvg ?? '';
+                Widget flagChild = const Icon(Icons.flag_outlined,
+                    size: 16, color: kdefwhiteColor);
+                if (flagSvg.trim().isNotEmpty) {
+                  try {
+                    flagChild = SvgPicture.string(
+                      flagSvg,
+                      width: 36,
+                      height: 24,
+                      fit: BoxFit.cover,
+                    );
+                  } catch (_) {}
+                }
+                return GestureDetector(
+                  onTap: () => showCountrySelector(context),
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 6),
+                    width: 36,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(
+                          color: Colors.black.withValues(alpha: 0.15)),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: flagChild,
+                    ),
+                  ),
+                );
+              }),
               IconButton(
                   onPressed: () {
                     Navigator.push(
@@ -556,15 +773,19 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                           child: Container(
                             width: 18,
                             height: 18,
-                            decoration: const BoxDecoration(
-                              color: kredColor,
+                            decoration: BoxDecoration(
+                              color: Get.isRegistered<AppThemeController>()
+                                  ? Get.find<AppThemeController>().badgeBg
+                                  : kredColor,
                               shape: BoxShape.circle,
                             ),
                             alignment: Alignment.center,
                             child: Text(
                               cartNotifier.cartOtherInfoList.length.toString(),
-                              style: const TextStyle(
-                                color: kdefwhiteColor,
+                              style: TextStyle(
+                                color: Get.isRegistered<AppThemeController>()
+                                    ? Get.find<AppThemeController>().badgeText
+                                    : kdefwhiteColor,
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -593,17 +814,17 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                     },
                     child: Padding(
                       padding: defaultPadding(),
-                      child: const Row(
+                      child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text("Categories",
+                          Text('categories'.tr,
                               style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.bold,
                                   color: kSecondaryColor)),
                           Row(
                             children: [
-                              Text("Show All",
+                              Text('home_show_all'.tr,
                                   style: TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w700,
@@ -619,10 +840,9 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                   const SizedBox(height: 10),
                   GetBuilder<HomeSliderController>(
                     builder: (homeCtrl) {
-                      if (homeCtrl.isCateloading.value) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-
+                      // No circular loader here (owner request): the row
+                      // renders as soon as items arrive and stays empty
+                      // until then — images lazy-load into their tiles.
                       final List<CategorySliderItem> items =
                           homeCtrl.sliderItems.isNotEmpty
                               ? homeCtrl.sliderItems
@@ -630,6 +850,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                                   .map((c) => CategorySliderItem(
                                         id: c.sId,
                                         name: c.name,
+                                        nameAr: c.nameAr,
                                         image: c.image,
                                         slug: c.slug,
                                         type: 'category',
@@ -698,25 +919,24 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                                                     ),
                                                   ),
                                                 ),
+                                                // Lazy loading: a plain
+                                                // static tile until the
+                                                // image lands (no spinner,
+                                                // no shimmer), then it
+                                                // fades in.
                                                 placeholder: (context, url) =>
-                                                    SizedBox(
+                                                    Container(
                                                   height: 65,
                                                   width: 60,
-                                                  child: Shimmer.fromColors(
-                                                    baseColor:
-                                                        Colors.grey.shade300,
-                                                    highlightColor:
-                                                        Colors.grey.shade100,
-                                                    child: Container(
-                                                      decoration: BoxDecoration(
-                                                        color: Colors.grey,
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(6),
-                                                      ),
-                                                    ),
+                                                  decoration: BoxDecoration(
+                                                    color: kdefgreyColor,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            6),
                                                   ),
                                                 ),
+                                                fadeInDuration: const Duration(
+                                                    milliseconds: 250),
                                                 errorWidget:
                                                     (context, url, error) =>
                                                         Container(
@@ -738,14 +958,24 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                                             ),
                                           ),
                                           8.0.heightbox,
-                                          Text(
-                                            ((item.name ?? '')
-                                                    .characters
-                                                    .take(12)
-                                                    .toString()) +
-                                                (((item.name?.length ?? 0) > 12)
-                                                    ? '...'
-                                                    : ''),
+                                          Builder(builder: (_) {
+                                            final bool _isArCat =
+                                                Get.isRegistered<LanguageController>() &&
+                                                    Get.find<LanguageController>()
+                                                        .isArabic;
+                                            final String _catName = (_isArCat &&
+                                                    (item.nameAr
+                                                            ?.trim()
+                                                            .isNotEmpty ==
+                                                        true))
+                                                ? item.nameAr!
+                                                : (item.name ?? '');
+                                            return Text(
+                                              (_catName.characters
+                                                      .take(12)
+                                                      .toString()) +
+                                                  ((_catName.length > 12)
+                                                      ? '...': ''),
                                             style: const TextStyle(
                                               fontSize: 10,
                                               fontWeight: FontWeight.w600,
@@ -753,7 +983,8 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                                             ),
                                             textAlign: TextAlign.center,
                                             maxLines: 1,
-                                          ),
+                                            );
+                                          }),
                                         ],
                                       ),
                                     );
@@ -814,17 +1045,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                           children: [
                             Expanded(
                               child: GestureDetector(
-                                onTap: () {
-                                  Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                          builder: (context) => bannerProduct(
-                                                brandname:
-                                                    extractLastWord(firstLink),
-                                                displayTitle:
-                                                    extractLastWord(firstLink),
-                                              )));
-                                },
+                                onTap: () => _navigateInternalLink(firstLink, null),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(8.0),
                                   child: Image.network(
@@ -845,17 +1066,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                             const SizedBox(width: 8.0),
                             Expanded(
                               child: GestureDetector(
-                                onTap: () {
-                                  Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                          builder: (context) => bannerProduct(
-                                                brandname:
-                                                    extractLastWord(secondLink),
-                                                displayTitle:
-                                                    extractLastWord(secondLink),
-                                              )));
-                                },
+                                onTap: () => _navigateInternalLink(secondLink, null),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(8.0),
                                   child: Image.network(
@@ -913,7 +1124,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                         Get.to(() => NewAllProduct(
                             id: "_featured_", parentType: "featured"));
                       },
-                      name: "Featured Products",
+                      name: 'home_featured_products'.tr,
                       loading: isLoadingFeatured,
                       productList: displayFeaturedProducts,
                       onAddedToCart: _showAddedToCartPopup, // ADD
@@ -950,17 +1161,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                         final redirectLink = banner["redirect_url"];
 
                         return GestureDetector(
-                          onTap: () {
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (context) => bannerProduct(
-                                          brandname:
-                                              extractLastWord(redirectLink),
-                                          displayTitle:
-                                              extractLastWord(redirectLink),
-                                        )));
-                          },
+                          onTap: () => _navigateInternalLink(redirectLink, null),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8.0),
                             child: Image.network(
@@ -1009,11 +1210,11 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                           Get.to(() => NewAllProduct(
                               id: _hpSectionBrandId, parentType: "brand"));
                         } else {
-                          Get.snackbar("Developer Info",
-                              "HP Brand ID needs to be configured by the developer.");
+                          Get.snackbar('home_developer_info'.tr,
+                              'home_hp_brand_config_msg'.tr);
                         }
                       },
-                      name: "HP Products",
+                      name: 'home_hp_products'.tr,
                       loading: isLoadingHp,
                       productList: displayHpProducts,
                       onAddedToCart: _showAddedToCartPopup, // ADD
@@ -1050,17 +1251,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                         final redirectLink = banner["redirect_url"];
 
                         return GestureDetector(
-                          onTap: () {
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (context) => bannerProduct(
-                                          brandname:
-                                              extractLastWord(redirectLink),
-                                          displayTitle:
-                                              extractLastWord(redirectLink),
-                                        )));
-                          },
+                          onTap: () => _navigateInternalLink(redirectLink, null),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8.0),
                             child: Image.network(
@@ -1109,7 +1300,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                         Get.to(() => NewAllProduct(
                             id: accessoriesCategoryId, parentType: "category"));
                       },
-                      name: "Accessories",
+                      name: 'home_accessories'.tr,
                       loading: isLoadingAccessories,
                       productList: displayAccessoriesProducts,
                       onAddedToCart: _showAddedToCartPopup, // ADD
@@ -1146,17 +1337,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                         final redirectLink = banner["redirect_url"];
 
                         return GestureDetector(
-                          onTap: () {
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (context) => bannerProduct(
-                                          brandname:
-                                              extractLastWord(redirectLink),
-                                          displayTitle:
-                                              extractLastWord(redirectLink),
-                                        )));
-                          },
+                          onTap: () => _navigateInternalLink(redirectLink, null),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8.0),
                             child: Image.network(
@@ -1203,7 +1384,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                         Get.to(() => NewAllProduct(
                             id: _asusSectionBrandId, parentType: "brand"));
                       },
-                      name: "Shop Asus",
+                      name: 'home_shop_asus'.tr,
                       loading: isLoadingAsus,
                       productList: displayAsusProducts,
                       onAddedToCart: _showAddedToCartPopup, // ADD
@@ -1254,7 +1435,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                             id: networkingCategoryId,
                             parentType: "subcategory"));
                       },
-                      name: "Networking",
+                      name: 'home_networking'.tr,
                       loading: isLoadingNetworking,
                       productList: displayNetworkingProducts,
                       onAddedToCart: _showAddedToCartPopup, // ADD
@@ -1290,17 +1471,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                         final redirectLink = banner["redirect_url"];
 
                         return GestureDetector(
-                          onTap: () {
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (context) => bannerProduct(
-                                          brandname:
-                                              extractLastWord(redirectLink),
-                                          displayTitle:
-                                              extractLastWord(redirectLink),
-                                        )));
-                          },
+                          onTap: () => _navigateInternalLink(redirectLink, null),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8.0),
                             child: Image.network(
@@ -1349,10 +1520,10 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                               id: _msiSectionBrandId, parentType: "brand"));
                         } else {
                           Get.snackbar(
-                              "Info", "MSI brand page not available yet.");
+                              'home_info_title'.tr, 'home_msi_unavailable_msg'.tr);
                         }
                       },
-                      name: "Shop MSI",
+                      name: 'home_shop_msi'.tr,
                       loading: isLoadingMsi,
                       productList: displayMsiProducts,
                       onAddedToCart: _showAddedToCartPopup, // ADD
@@ -1386,17 +1557,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                         final redirectLink = banner["redirect_url"];
 
                         return GestureDetector(
-                          onTap: () {
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (context) => bannerProduct(
-                                          brandname:
-                                              extractLastWord(redirectLink),
-                                          displayTitle:
-                                              extractLastWord(redirectLink),
-                                        )));
-                          },
+                          onTap: () => _navigateInternalLink(redirectLink, null),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8.0),
                             child: Image.network(
@@ -1445,10 +1606,10 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                               id: _appleSectionBrandId, parentType: "brand"));
                         } else {
                           Get.snackbar(
-                              "Info", "Apple brand page not available yet.");
+                              'home_info_title'.tr, 'home_apple_unavailable_msg'.tr);
                         }
                       },
-                      name: "Show Apple",
+                      name: 'home_show_apple'.tr,
                       loading: isLoadingApple,
                       productList: displayAppleProducts,
                       onAddedToCart: _showAddedToCartPopup, // ADD
@@ -1463,17 +1624,17 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                     },
                     child: Padding(
                       padding: defaultPadding(),
-                      child: const Row(
+                      child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text("Featured Brands",
+                          Text('home_featured_brands'.tr,
                               style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.bold,
                                   color: kSecondaryColor)),
                           Row(
                             children: [
-                              Text("Show All",
+                              Text('home_show_all'.tr,
                                   style: TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w700,
@@ -1587,11 +1748,11 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                               ),
                             );
                           } else if (brands.isEmpty) {
-                            return const Center(
+                            return Center(
                               child: Padding(
                                 padding: EdgeInsets.all(16.0),
                                 child: Text(
-                                  'No Brands available.',
+                                  'home_no_brands'.tr,
                                   style: TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w700),
@@ -1623,7 +1784,7 @@ class _HomeScreenViewState extends State<HomeScreenView> {
                                           imageUrl:
                                               ImageHelper.getUrl(brand['logo'])
                                                   .toString(),
-                                          name: (brand['name'] ?? 'No Name')
+                                          name: (brand['name'] ?? 'home_no_name'.tr)
                                               .toString(),
                                           width:
                                               cardWidth, // visual size inside the slot

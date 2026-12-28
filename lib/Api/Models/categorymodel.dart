@@ -3,6 +3,7 @@
 class SubCategoryModel {
   String? sId;
   String? name;
+  String? nameAr;
   String? slug;
   Category? category;
   bool? isActive;
@@ -16,6 +17,7 @@ class SubCategoryModel {
   SubCategoryModel(
       {this.sId,
       this.name,
+      this.nameAr,
       this.slug,
       this.category,
       this.isActive,
@@ -29,6 +31,7 @@ class SubCategoryModel {
   SubCategoryModel.fromJson(Map<String, dynamic> json) {
     sId = json['_id'];
     name = json['name'];
+    nameAr = json['nameAr'];
     slug = json['slug'];
     category = json['category'] != null
         ? new Category.fromJson(json['category'])
@@ -46,6 +49,7 @@ class SubCategoryModel {
     final Map<String, dynamic> data = new Map<String, dynamic>();
     data['_id'] = this.sId;
     data['name'] = this.name;
+    data['nameAr'] = this.nameAr;
     data['slug'] = this.slug;
     if (this.category != null) {
       data['category'] = this.category!.toJson();
@@ -64,14 +68,16 @@ class SubCategoryModel {
 class Category {
   String? sId;
   String? name;
+  String? nameAr;
   String? slug;
   String? image;
 
-  Category({this.sId, this.name, this.slug});
+  Category({this.sId, this.name, this.nameAr, this.slug});
 
   Category.fromJson(Map<String, dynamic> json) {
     sId = json['_id'];
     name = json['name'];
+    nameAr = json['nameAr'];
     slug = json['slug'];
     image = json['image'];
   }
@@ -80,6 +86,7 @@ class Category {
     final Map<String, dynamic> data = new Map<String, dynamic>();
     data['_id'] = this.sId;
     data['name'] = this.name;
+    data['nameAr'] = this.nameAr;
     data['slug'] = this.slug;
     data['image'] = this.image;
     return data;
@@ -89,9 +96,11 @@ class Category {
 class categoriesModel {
   String? sId;
   String? name;
+  String? nameAr;
   String? slug;
   String? description;
   String? image;
+  String? link;
   bool? isActive;
   bool? isDeleted;
   String? createdBy;
@@ -102,9 +111,11 @@ class categoriesModel {
   categoriesModel(
       {this.sId,
       this.name,
+      this.nameAr,
       this.slug,
       this.description,
       this.image,
+      this.link,
       this.isActive,
       this.isDeleted,
       this.createdBy,
@@ -115,9 +126,13 @@ class categoriesModel {
   categoriesModel.fromJson(Map<String, dynamic> json) {
     sId = json['_id'];
     name = json['name'];
+    nameAr = json['nameAr'];
     slug = json['slug'];
     description = json['description'];
     image = json['image'];
+    link = json['link']?.toString() ??
+        json['redirectUrl']?.toString() ??
+        json['url']?.toString();
     isActive = json['isActive'];
     isDeleted = json['isDeleted'];
     createdBy = json['createdBy'];
@@ -130,6 +145,7 @@ class categoriesModel {
     final Map<String, dynamic> data = new Map<String, dynamic>();
     data['_id'] = this.sId;
     data['name'] = this.name;
+    data['nameAr'] = this.nameAr;
     data['slug'] = this.slug;
     data['description'] = this.description;
     data['image'] = this.image;

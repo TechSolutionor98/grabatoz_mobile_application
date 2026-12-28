@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:graba2z/Configs/config.dart';
 import 'package:graba2z/Controllers/addtocart.dart';
+import 'package:graba2z/Services/push_notification_service.dart';
 import 'package:graba2z/Controllers/first_user_discount_controller.dart';
 import 'package:graba2z/Views/Auth/otp_view.dart';
 import 'package:graba2z/Views/Home/home.dart';
@@ -58,6 +59,10 @@ class AuthController extends GetxController {
   final token = ''.obs;
   final fullName = "--".obs;
   final address = "--".obs;
+  // The profile address's country as last read from the backend. Used as
+  // the sendUserData country whenever the caller does not pass one, so a
+  // plain profile edit no longer resets a non-UAE country back to 'UAE'.
+  final profileCountry = 'UAE'.obs;
   final phoneNumber = "--".obs;
   final email = "--".obs;
   final gender = "".obs;
@@ -146,6 +151,8 @@ class AuthController extends GetxController {
         final cityVal = addressData != null ? (addressData['city'] ?? '') : '';
         final stateVal = addressData != null ? (addressData['state'] ?? '') : '';
         final zipCodeVal = addressData != null ? (addressData['zipCode'] ?? '') : '';
+        final countryVal = addressData != null ? (addressData['country'] ?? '') : '';
+        profileCountry.value = countryVal.toString().trim().isNotEmpty ? countryVal.toString() : 'UAE';
 
         address.value = streetVal.toString().replaceAll('"', '');
 
@@ -164,6 +171,7 @@ class AuthController extends GetxController {
         await prefs.setString('user_zipCode', zipCodeVal.toString().replaceAll('"', ''));
         await prefs.setString('user_city', cityVal.toString().replaceAll('"', ''));
         await prefs.setString('user_state', stateVal.toString().replaceAll('"', ''));
+        await prefs.setString('user_country', profileCountry.value);
         await prefs.setString('user_phone', (data['phone'] ?? '').toString());
         await prefs.setString('user_name', (data['name'] ?? '').toString());
         await prefs.setString('userName', (data['name'] ?? '').toString());
@@ -227,7 +235,7 @@ class AuthController extends GetxController {
       "city": (city == null || city.isEmpty) ? null : city,
       "state": (state == null || state.isEmpty) ? null : state,
       "zipCode": (zipCode == null || zipCode.isEmpty) ? null : zipCode,
-      "country": country ?? 'UAE',
+      "country": country ?? profileCountry.value,
     };
 
     data["address"] = addressMap;
@@ -481,6 +489,10 @@ class AuthController extends GetxController {
         await prefs.setString('userName', userName);
         await prefs.setString('user_name', userName);
         await prefs.setString('token', token);
+        // FCM: attach this install's push token to the logged-in account
+        try {
+          await PushNotificationService.instance.registerDevice();
+        } catch (_) {}
         await prefs.remove('Guest');
         await prefs.remove('guest_name');
         await prefs.remove('guest_email');
@@ -525,8 +537,9 @@ class AuthController extends GetxController {
   signUp(
     String userName,
     String email,
-    String password,
-  ) async {
+    String password, {
+    String? referralCode,
+  }) async {
     String url = Configss.signup;
 
     setLoading(true);
@@ -539,6 +552,10 @@ class AuthController extends GetxController {
       "password": password,
       "registrationSource": "app",
       "registrationPlatform": _registrationPlatform,
+      // TODO(backend): 'referralCode' field name assumed — confirm with
+      // backend (plan open question 2).
+      if (referralCode != null && referralCode.trim().isNotEmpty)
+        "referralCode": referralCode.trim(),
     };
 
     final response = await http.post(
@@ -553,6 +570,10 @@ class AuthController extends GetxController {
     if (response.statusCode == 200 || response.statusCode == 201) {
       final data = json.decode(response.body.toString());
       EasyLoading.showSuccess(data['message']);
+      // FCM: register this install (re-registered again after login)
+      try {
+        await PushNotificationService.instance.registerDevice();
+      } catch (_) {}
       Get.to(() => OtpScreen(email: cleanEmail, password: password));
       return response;
     } else {
@@ -573,6 +594,10 @@ class AuthController extends GetxController {
   // Function to log out user
   void logout() async {
     final prefs = await SharedPreferences.getInstance();
+    // FCM: stop pushes to this install (spec: DELETE on logout)
+    try {
+      await PushNotificationService.instance.deregisterDevice();
+    } catch (_) {}
     await prefs.remove('token');
     await prefs.remove('userEmail');
     await prefs.remove('userName');
