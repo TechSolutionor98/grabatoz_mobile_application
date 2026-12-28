@@ -3438,7 +3438,7 @@ String _optionLabel(dynamic option, List<String> preferredKeys) {
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 12, vertical: 7),
                                     decoration: BoxDecoration(
-                                      color: Colors.white,
+                                      color: kPrimaryColor,
                                       borderRadius: BorderRadius.circular(20),
                                       boxShadow: [
                                         BoxShadow(
@@ -3452,16 +3452,15 @@ String _optionLabel(dynamic option, List<String> preferredKeys) {
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(Icons.share,
-                                            size: 18,
-                                            color: kmediumblackColor),
+                                        const Icon(Icons.share,
+                                            size: 18, color: Colors.white),
                                         const SizedBox(width: 6),
                                         Text(
                                           'product_share'.tr,
-                                          style: TextStyle(
+                                          style: const TextStyle(
                                             fontSize: 13,
                                             fontWeight: FontWeight.w600,
-                                            color: kmediumblackColor,
+                                            color: Colors.white,
                                           ),
                                         ),
                                       ],
