@@ -1,6 +1,17 @@
 class Configss {
   static String baseUrl = 'https://api.grabatoz.ae';
 
+  // Public website (for customer-facing links like WhatsApp/share —
+  // never share baseUrl, that is the backend API domain).
+  static String websiteUrl = 'https://www.grabatoz.ae';
+
+  // Grab Assistant (same AI agent as the website) — native chat screen
+  // talks to the agent API directly.
+  static String assistantApiBase =
+      'https://wamarketing.techatooz.com/api/agent/ag_d5165e6949154fb5ea5c';
+  static String assistantLogoUrl =
+      'https://wamarketing.techatooz.com/api/agent/ag_d5165e6949154fb5ea5c/logo?v=3f882f233201';
+
   // static String baseUrl = 'https://graba2z-backend-orpin.vercel.app';
   static String signup = "$baseUrl/api/users/register";
   static String registerGuest = "$baseUrl/api/users/register-guest";
@@ -92,4 +103,18 @@ class Configss {
   static String getActiveHomeSections = "$baseUrl/api/home-sections/active";
   static String getBannerCardsBySection(String slug) =>
       "$baseUrl/api/banner-cards/section/$slug";
+
+  // Grabian Points (loyalty) + Referrals
+  static String loyaltySettings = '$baseUrl/api/loyalty/settings';
+  static String loyaltyMe = '$baseUrl/api/loyalty/me';
+  static String loyaltyQuote = '$baseUrl/api/loyalty/quote';
+  static String loyaltyAnnouncements = '$baseUrl/api/loyalty/announcements';
+  static String loyaltyAnnouncementsAck =
+      '$baseUrl/api/loyalty/announcements/ack';
+  static String referralSettings = '$baseUrl/api/referrals/settings';
+  static String referralMe = '$baseUrl/api/referrals/me';
+  static String referralQuote = '$baseUrl/api/referrals/quote';
+  static String referralValidate(String code) =>
+      '$baseUrl/api/referrals/validate/$code';
+  static String theme = '$baseUrl/api/theme';
 }

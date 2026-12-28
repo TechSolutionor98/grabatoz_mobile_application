@@ -5,7 +5,9 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:graba2z/Api/Models/menumodel.dart';
 import 'package:graba2z/Controllers/menuController.dart';
+import 'package:graba2z/Controllers/language_controller.dart';
 import 'package:graba2z/Configs/config.dart';
+import 'package:graba2z/Controllers/productcontroller.dart';
 import 'package:graba2z/Utils/appcolors.dart';
 
 class ProductSystemOption {
@@ -84,7 +86,18 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
   // Brand filter
   final Map<String, String> _allBrandsMap =
       {}; // All brands from API: {id: name}
+  final Map<String, String> _allBrandsArMap =
+      {}; // All brands Arabic names: {id: nameAr}
   List<Map<String, String>> _availableBrands = []; // Brands in current products
+
+  bool get _isArabic =>
+      Get.isRegistered<LanguageController>() &&
+      Get.find<LanguageController>().isArabic;
+
+  String _localizedName(String name, String? nameAr) {
+    if (_isArabic && (nameAr?.trim().isNotEmpty ?? false)) return nameAr!;
+    return name;
+  }
   Set<String> _selectedBrandIds = {};
   bool _isBrandSectionExpanded = true;
   bool _isBrandsLoading = true;
@@ -279,8 +292,12 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
             if (brand is Map<String, dynamic>) {
               final brandId = brand['_id']?.toString() ?? '';
               final brandName = brand['name']?.toString() ?? '';
+              final brandNameAr = brand['nameAr']?.toString() ?? '';
               if (brandId.isNotEmpty && brandName.isNotEmpty) {
                 _allBrandsMap[brandId] = brandName;
+                if (brandNameAr.isNotEmpty) {
+                  _allBrandsArMap[brandId] = brandNameAr;
+                }
               }
             }
           }
@@ -292,9 +309,11 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
       log('Error fetching brands: $e');
     } finally {
       if (mounted) {
-        // Now extract brands from products using the map
-        _extractBrandsFromProducts();
         setState(() => _isBrandsLoading = false);
+        // Brand names are in now: rebuild brands/options from the
+        // selected category's products (not the filtered list on
+        // screen, which would hide the other brands).
+        _refreshSystemOptionsForSelection();
       }
     }
   }
@@ -322,6 +341,8 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
           _isSoldByLoading = false;
         });
       }
+      // All Categories: show every brand that has products.
+      _showAllBrands();
       return;
     }
 
@@ -339,6 +360,12 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
         });
       }
       log('Using cached make/model options for selected category');
+      // Brands too: reopening the drawer after Apply must still show
+      // this category's brands (from the loaded catalogue).
+      final catalogue = await ShopController.catalogue();
+      if (!mounted || requestId != _systemOptionRequestId) return;
+      _extractBrandsFromProducts(
+          _filterProductsForSelectedCategory(catalogue));
       return;
     }
 
@@ -355,10 +382,14 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
     try {
       final localProducts = _filterProductsForSelectedCategory(widget.products);
       final responses = await Future.wait([
+        // Products already on screen are enough to build the options;
+        // only hit the network when the category is not represented.
         _fetchProductsForSelectedCategory(),
         _fetchProductSystemOptionsById('series'),
         _fetchProductSystemOptionsById('manufacturer'),
         _fetchProductSystemOptionsById('sold-by'),
+        _fetchProductSystemOptionsById('make'),
+        _fetchProductSystemOptionsById('model'),
       ]);
       if (!mounted || requestId != _systemOptionRequestId) return;
 
@@ -366,13 +397,21 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
       final seriesNamesById = responses[1] as Map<String, String>;
       final manufacturerNamesById = responses[2] as Map<String, String>;
       final soldByNamesById = responses[3] as Map<String, String>;
+      final makeNamesById = responses[4] as Map<String, String>;
+      final modelNamesById = responses[5] as Map<String, String>;
       final fetchedScopedProducts =
           _filterProductsForSelectedCategory(fetchedProducts);
       final sourceProducts = fetchedScopedProducts.isNotEmpty
           ? fetchedScopedProducts
           : localProducts;
-      final makeOptions = _extractOptionsFromProducts(sourceProducts, 'make');
-      final modelOptions = _extractOptionsFromProducts(sourceProducts, 'model');
+      // Brands of the selected category, shown right away.
+      if (sourceProducts.isNotEmpty) {
+        _extractBrandsFromProducts(sourceProducts);
+      }
+      final makeOptions = _extractOptionsFromProducts(sourceProducts, 'make',
+          optionNamesById: makeNamesById);
+      final modelOptions = _extractOptionsFromProducts(sourceProducts, 'model',
+          optionNamesById: modelNamesById);
       final seriesOptions = _extractOptionsFromProducts(
         sourceProducts,
         'series',
@@ -489,27 +528,9 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
   }
 
   Future<List<dynamic>> _fetchProductsForSelectedCategory() async {
-    final selectedSubCategoryId = _selectedSubCategoryId;
-    final selectedCategoryId = _selectedCategoryId;
-    final queryParams = <String, String>{};
-
-    if (selectedSubCategoryId != null && selectedSubCategoryId.isNotEmpty) {
-      queryParams['subcategory'] = selectedSubCategoryId;
-    } else if (selectedCategoryId != null &&
-        selectedCategoryId != 'all' &&
-        selectedCategoryId.isNotEmpty) {
-      queryParams['parentCategory'] = selectedCategoryId;
-    } else {
-      return const [];
-    }
-
-    final uri = Uri.parse(Configss.product).replace(
-      queryParameters: queryParams,
-    );
-    final response = await http.get(uri);
-    if (response.statusCode != 200) return const [];
-
-    return _extractList(jsonDecode(response.body));
+    // Filter the already-loaded catalogue locally: no reload.
+    final catalogue = await ShopController.catalogue();
+    return _filterProductsForSelectedCategory(catalogue);
   }
 
   Future<Map<String, String>> _fetchProductSystemOptionsById(
@@ -601,7 +622,9 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
           ? mappedName
           : _optionLikeName(value, product['${fieldName}Name']);
 
-      if (id.isNotEmpty && name.isNotEmpty && seenIds.add(id)) {
+      // Never show a raw database id as an option label.
+      final looksLikeId = RegExp(r'^[0-9a-fA-F]{24}$').hasMatch(name);
+      if (id.isNotEmpty && name.isNotEmpty && !looksLikeId && seenIds.add(id)) {
         options.add(ProductSystemOption(id: id, name: name));
       }
     }
@@ -668,10 +691,27 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
   }
 
   // Extract brands from current products and map to names
-  void _extractBrandsFromProducts() {
-    final Set<String> brandIdsInProducts = {};
+  void _showAllBrands() {
+    if (_allBrandsMap.isEmpty) return;
+    final brandsList = _allBrandsMap.entries
+        .map((e) => {
+              'id': e.key,
+              'name': e.value,
+              'nameAr': _allBrandsArMap[e.key] ?? '',
+            })
+        .toList()
+      ..sort((a, b) => (a['name'] ?? '').compareTo(b['name'] ?? ''));
+    if (!mounted) return;
+    setState(() {
+      _availableBrands = brandsList;
+    });
+  }
 
-    for (final product in widget.products) {
+  void _extractBrandsFromProducts([List<dynamic>? fromProducts]) {
+    final Set<String> brandIdsInProducts = {};
+    final source = fromProducts ?? widget.products;
+
+    for (final product in source) {
       if (product is Map<String, dynamic>) {
         final brand = product['brand'];
         String? brandId;
@@ -693,7 +733,11 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
     for (final brandId in brandIdsInProducts) {
       final brandName = _allBrandsMap[brandId];
       if (brandName != null && brandName.isNotEmpty) {
-        brandsList.add({'id': brandId, 'name': brandName});
+        brandsList.add({
+          'id': brandId,
+          'name': brandName,
+          'nameAr': _allBrandsArMap[brandId] ?? '',
+        });
       }
     }
 
@@ -706,7 +750,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
       _availableBrands = brandsList;
     });
 
-    log('Found ${_availableBrands.length} brands in ${widget.products.length} products');
+    log('Found ${_availableBrands.length} brands in ${source.length} products');
   }
 
   @override
@@ -735,7 +779,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
       'subCategoryId': '',
       'selectedId': '',
       'parentType': '',
-      'title': 'All Products',
+      'title': 'shop_all_products'.tr,
       'selectedBrandIds': [],
       'selectedMakeIds': [],
       'selectedModelIds': [],
@@ -751,7 +795,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
   // Build parent category tile (level 0)
   Widget _buildCategoryTile(Menumodel category) {
     final categoryId = category.id;
-    final categoryName = category.name;
+    final categoryName = _localizedName(category.name, category.nameAr);
     final hasChildren = category.children.isNotEmpty;
     final isExpanded = _expandedCategories.contains(categoryId);
     final isSelected =
@@ -871,7 +915,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
   Widget _buildChildTile(Child child,
       {required String parentId, int level = 1}) {
     final childId = child.id;
-    final childName = child.name;
+    final childName = _localizedName(child.name, child.nameAr);
     final hasChildren = child.children.isNotEmpty;
     final isExpanded = _expandedCategories.contains(childId);
     final isSelected = _selectedSubCategoryId == childId;
@@ -1017,7 +1061,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Filters',
+                    'shop_filters_title'.tr,
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
@@ -1051,7 +1095,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
                       // Model Section
                       if (_isModelsLoading || _modelOptions.isNotEmpty) ...[
                         _buildSystemOptionsSection(
-                          title: 'Model',
+                          title: 'shop_filter_model'.tr,
                           options: _modelOptions,
                           selectedIds: _selectedModelIds,
                           isExpanded: _isModelSectionExpanded,
@@ -1078,7 +1122,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
                       // Make Section
                       if (_isMakesLoading || _makeOptions.isNotEmpty) ...[
                         _buildSystemOptionsSection(
-                          title: 'Make',
+                          title: 'shop_filter_make'.tr,
                           options: _makeOptions,
                           selectedIds: _selectedMakeIds,
                           isExpanded: _isMakeSectionExpanded,
@@ -1104,7 +1148,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
                       // Series Section
                       if (_isSeriesLoading || _seriesOptions.isNotEmpty) ...[
                         _buildSystemOptionsSection(
-                          title: 'Series',
+                          title: 'shop_filter_series'.tr,
                           options: _seriesOptions,
                           selectedIds: _selectedSeriesIds,
                           isExpanded: _isSeriesSectionExpanded,
@@ -1132,7 +1176,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
                       if (_isManufacturersLoading ||
                           _manufacturerOptions.isNotEmpty) ...[
                         _buildSystemOptionsSection(
-                          title: 'Manufacturer',
+                          title: 'shop_filter_manufacturer'.tr,
                           options: _manufacturerOptions,
                           selectedIds: _selectedManufacturerIds,
                           isExpanded: _isManufacturerSectionExpanded,
@@ -1159,7 +1203,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
                       // Sold By Section
                       if (_isSoldByLoading || _soldByOptions.isNotEmpty) ...[
                         _buildSystemOptionsSection(
-                          title: 'Sold By',
+                          title: 'shop_filter_sold_by'.tr,
                           options: _soldByOptions,
                           selectedIds: _selectedSoldByIds,
                           isExpanded: _isSoldBySectionExpanded,
@@ -1195,8 +1239,8 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
                       onPressed: _resetFilters,
-                      child: const Text(
-                        "Reset",
+                      child: Text(
+                        'shop_reset_btn'.tr,
                         style: TextStyle(color: Colors.white),
                       ),
                     ),
@@ -1248,8 +1292,8 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
                         widget.onApplyFilters(filters);
                         Navigator.of(context).pop();
                       },
-                      child: const Text(
-                        "Apply Filters",
+                      child: Text(
+                        'shop_apply_filters_btn'.tr,
                         style: TextStyle(color: Colors.white),
                       ),
                     ),
@@ -1279,7 +1323,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                "Categories",
+                'categories'.tr,
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
@@ -1359,7 +1403,7 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
                         ),
                         const SizedBox(width: 12),
                         Text(
-                          "All Categories",
+                          'shop_all_categories'.tr,
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: _selectedCategoryId == 'all'
@@ -1527,8 +1571,9 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
             children: [
               Text(
                 _isBrandsLoading
-                    ? "Brands"
-                    : "Brands (${_availableBrands.length})",
+                    ? 'shop_brands'.tr
+                    : 'shop_brands_count'.trParams(
+                        {'count': _availableBrands.length.toString()}),
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
@@ -1557,10 +1602,10 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
               ),
             )
           else if (_availableBrands.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(16),
               child: Text(
-                'No brands available in this category',
+                'shop_no_brands_msg'.tr,
                 style: TextStyle(color: Colors.grey, fontSize: 13),
               ),
             )
@@ -1568,7 +1613,8 @@ class _ShopCategoryFilterState extends State<ShopCategoryFilter> {
             // Brand list with checkboxes
             ..._availableBrands.map((brand) {
               final brandId = brand['id'] ?? '';
-              final brandName = brand['name'] ?? '';
+              final brandName = _localizedName(
+                  brand['name'] ?? '', brand['nameAr']);
               final isSelected = _selectedBrandIds.contains(brandId);
 
               return InkWell(

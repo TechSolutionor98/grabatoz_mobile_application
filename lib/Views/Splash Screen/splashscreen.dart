@@ -1,8 +1,12 @@
 import 'package:get/get.dart';
+import 'package:graba2z/Services/deep_link_service.dart';
+import 'package:graba2z/Widgets/event_overlay.dart';
 import 'package:graba2z/Controllers/addtocart.dart';
 import 'package:graba2z/Controllers/home_controller.dart';
 import 'package:graba2z/Utils/packages.dart';
 import 'package:graba2z/Views/Home/home.dart';
+import 'package:graba2z/Views/Onboarding/onboarding_screen.dart';
+import 'package:graba2z/Services/location_country_service.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -44,11 +48,25 @@ class SplashScreenState extends State<SplashScreen> {
     _loadUserIdAndCart(cartNotifier);
   }
 
-  void _navigateToHome() {
+  Future<void> _navigateToHome() async {
+    // First launch goes to onboarding (country, then language) once;
+    // afterwards the saved flag sends every launch straight home.
+    var onboardingDone = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      onboardingDone = prefs.getBool(kOnboardingDoneKey) ?? false;
+    } catch (_) {}
+    if (!onboardingDone) {
+      // Location popup BEFORE onboarding, so the detected country
+      // is already selected when the country screen opens.
+      await LocationCountryService().detectOnce();
+    }
+    if (!mounted) return;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         transitionDuration: const Duration(seconds: 2),
-        pageBuilder: (context, animation, secondaryAnimation) => const Home(),
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            onboardingDone ? const Home() : const OnboardingScreen(),
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           // Fade transition
           return FadeTransition(
@@ -64,6 +82,15 @@ class SplashScreenState extends State<SplashScreen> {
         },
       ),
     );
+    EventOverlay.shellReady.value = true;
+    // If the app was opened from a shared product link, open that
+    // product now that home is in place (skipped during onboarding —
+    // the link is dropped rather than interrupting first launch).
+    if (onboardingDone) {
+      Future.delayed(const Duration(milliseconds: 600), () {
+        DeepLinkService.openPendingIfAny();
+      });
+    }
   }
 
   /// **New method to load `userId` from `SharedPreferences`**
@@ -158,7 +185,7 @@ class SplashScreenState extends State<SplashScreen> {
                     Padding(
                       padding: EdgeInsets.only(right: screenWidth * 0.2),
                       child: Text(
-                        'One Stop, All-in-One',
+                        'auth_splash_onestop'.tr,
                         style: TextStyle(
                             fontSize: screenWidth * 0.03,
                             fontWeight: FontWeight.bold,
@@ -170,7 +197,7 @@ class SplashScreenState extends State<SplashScreen> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
-                          'Tech Shop',
+                          'auth_splash_techshop'.tr,
                           style: TextStyle(
                             fontSize: screenWidth * 0.03,
                             color: kdefwhiteColor,

@@ -6,9 +6,12 @@ import 'package:graba2z/Controllers/addtocart.dart';
 import 'package:graba2z/Controllers/checkout_controller.dart';
 import 'package:graba2z/Controllers/deliveryController.dart';
 import 'package:graba2z/Controllers/first_user_discount_controller.dart';
+import 'package:graba2z/Controllers/loyalty_controller.dart';
+import 'package:graba2z/Controllers/referral_controller.dart';
 import 'package:graba2z/Controllers/payment_charges_controller.dart';
 import 'package:graba2z/Controllers/country_controller.dart';
 import 'package:graba2z/Utils/price_formatter.dart';
+import 'package:graba2z/Utils/country_states.dart';
 import 'package:graba2z/Utils/guest_checkout_storage.dart';
 import 'package:graba2z/Utils/packages.dart';
 import 'package:graba2z/Views/success_page/successpayment.dart';
@@ -40,6 +43,14 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
   String get _selectedCountryCode => Get.isRegistered<CountryController>()
       ? Get.find<CountryController>().countryCode
       : 'AE';
+
+  /// Country stored on the order in the backend: the country selected in
+  /// the app's country selector — the owner's rule. Not the address
+  /// record's own country: an address saved earlier (or defaulted to UAE)
+  /// must not override the shopper's selected country.
+  String get _orderCountryName =>
+      countryNameForCode(defaultAddressCountryCode());
+
 
   double _firstOrderDiscountAmount() {
     if (!Get.isRegistered<FirstUserDiscountController>()) return 0.0;
@@ -253,14 +264,14 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
         Row(
           children: [
             Text(
-              "Payment Method",
+              'payment_method_title'.tr,
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
           ],
         ),
         const SizedBox(height: 12),
         if (isLoadingPaymentMethods)
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 24.0),
             child: Center(
               child: Column(
@@ -268,7 +279,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                   CircularProgressIndicator(color: kPrimaryColor),
                   SizedBox(height: 12),
                   Text(
-                    "Loading available payment options...",
+                    'payment_loading_options'.tr,
                     style: TextStyle(color: Colors.grey, fontSize: 13),
                   ),
                 ],
@@ -334,6 +345,8 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                                 prefs.getString('guest_address');
                             String? guestEmail = prefs.getString('guest_email');
                             String? guestPhone = prefs.getString('guest_phone');
+                            String? guestCountry =
+                                prefs.getString('guest_country');
 
                             if (checkGuest) {
                               createOrder(
@@ -346,7 +359,11 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                                     "address": guestAddress,
                                     "city": guestCity,
                                     "state": guestState,
-                                    "zipCode": guestZipCode
+                                    "zipCode": guestZipCode,
+                                    "country": (guestCountry != null &&
+                                            guestCountry.isNotEmpty)
+                                        ? guestCountry
+                                        : _orderCountryName
                                   },
                                   {},
                                   _usercontroller.subtotalAmount.value,
@@ -375,7 +392,8 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                                     "state": _usercontroller.state.value
                                         .replaceAll('"', ''),
                                     "zipCode": _usercontroller.zipcode.value
-                                        .replaceAll('"', '')
+                                        .replaceAll('"', ''),
+                                    "country": _orderCountryName
                                   },
                                   {},
                                   _usercontroller.subtotalAmount.value,
@@ -396,6 +414,8 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                                 prefs.getString('guest_address');
                             String? guestEmail = prefs.getString('guest_email');
                             String? guestPhone = prefs.getString('guest_phone');
+                            String? guestCountry =
+                                prefs.getString('guest_country');
 
                             if (checkGuest) {
                               createOrder(
@@ -408,7 +428,11 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                                     "address": guestAddress,
                                     "city": guestCity,
                                     "state": guestState,
-                                    "zipCode": guestZipCode
+                                    "zipCode": guestZipCode,
+                                    "country": (guestCountry != null &&
+                                            guestCountry.isNotEmpty)
+                                        ? guestCountry
+                                        : _orderCountryName
                                   },
                                   {},
                                   _usercontroller.subtotalAmount.value,
@@ -437,7 +461,8 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                                     "state": _usercontroller.state.value
                                         .replaceAll('"', ''),
                                     "zipCode": _usercontroller.zipcode.value
-                                        .replaceAll('"', '')
+                                        .replaceAll('"', ''),
+                                    "country": _orderCountryName
                                   },
                                   {
                                     "phone": _usercontroller.storePhone.value,
@@ -452,7 +477,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                             }
                           }
                         } else {
-                          EasyLoading.showError('Payment Method Not Available');
+                          EasyLoading.showError('payment_method_not_available'.tr);
                         }
                       },
                       style: ElevatedButton.styleFrom(
@@ -470,7 +495,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                           }
                           final displayTotal = _selectedPayableTotal();
                           return Text(
-                            "Place Order - ${formatPriceForSelected(displayTotal)}",
+                            'payment_place_order'.trParams({'total': formatPriceForSelected(displayTotal)}),
                             style: TextStyle(color: Colors.white),
                           );
                         },
@@ -502,6 +527,12 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
     if (value == null) return fallback;
     if (value is num) return value.toDouble();
     return double.tryParse(value.toString()) ?? fallback;
+  }
+
+  int _toInt(dynamic value, {int fallback = 0}) {
+    if (value == null) return fallback;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString()) ?? fallback;
   }
 
   double _codHandlingCharge(String paymentMethod) {
@@ -575,7 +606,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
     // }
     // Validate based on actual cart content, not the passed orderItems list
     if (_cartNotifier.cartOtherInfoList.isEmpty) {
-      EasyLoading.showError('Your cart is empty.');
+      EasyLoading.showError('payment_cart_empty'.tr);
       return;
     }
     if (deliveryType == 'home') {
@@ -583,13 +614,13 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
           normalizedShippingAddress['address']?.toString().trim().isNotEmpty ??
               false;
       if (!hasAddress) {
-        EasyLoading.showError('Please provide a valid shipping address.');
+        EasyLoading.showError('payment_valid_address'.tr);
         return;
       }
     }
     if (isGuestOrder && !_validateGuestOrderData(normalizedShippingAddress)) {
       EasyLoading.showError(
-        'Please enter guest name, email, phone and address before placing order.',
+        'payment_guest_details'.tr,
       );
       return;
     }
@@ -629,6 +660,20 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
       couponCode = _cartNotifier.appliedCouponCode.value;
     }
 
+    int loyaltyPointsToRedeem = 0;
+    String referralRewardIdToApply = '';
+    if (Get.isRegistered<LoyaltyController>()) {
+      final loyaltyCtrl = Get.find<LoyaltyController>();
+      if (loyaltyCtrl.checkoutQuote.value != null &&
+          loyaltyCtrl.checkoutPoints.value > 0) {
+        loyaltyPointsToRedeem = loyaltyCtrl.checkoutPoints.value;
+      }
+    }
+    if (Get.isRegistered<ReferralController>()) {
+      referralRewardIdToApply =
+          Get.find<ReferralController>().checkoutRewardId.value;
+    }
+
     final Map<String, dynamic> orderData = {
       "orderSource": "app",
       "orderItems": composedOrderItems,
@@ -649,6 +694,11 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
       "appDiscountAmount": firstOrderDiscount,
       "appDiscountPreviewApplied": firstOrderDiscount > 0,
       "couponCode": couponCode,
+      // TODO(backend): field names assumed ('loyaltyPoints', 'referralRewardId') — confirm with backend (plan open question 1).
+      if (loyaltyPointsToRedeem > 0)
+        'loyaltyPoints': loyaltyPointsToRedeem,
+      if (referralRewardIdToApply.isNotEmpty)
+        'referralRewardId': referralRewardIdToApply,
       "paymentMethod": paymentMethod,
       "actualPaymentMethod": paymentMethod,
       "customerNotes": customerNotes
@@ -675,7 +725,38 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
       _usercontroller.iscardLoading.value = false;
 
       if (response.statusCode == 201 || response.statusCode == 200) {
+        if (Get.isRegistered<LoyaltyController>()) {
+          final loyaltyCtrl = Get.find<LoyaltyController>();
+          loyaltyCtrl.clearCheckout();
+          loyaltyCtrl.refreshAccount();
+        }
+        if (Get.isRegistered<ReferralController>()) {
+          final referralCtrl = Get.find<ReferralController>();
+          referralCtrl.clearCheckout();
+          referralCtrl.refreshPanel();
+        }
         final data = jsonDecode(response.body);
+        // Grabian Points + Referrals outcome from the order response (the
+        // authority, not the quote). Fields may sit at the top level or
+        // nested under 'order' — check both.
+        final orderNode = data['order'] is Map
+            ? Map<String, dynamic>.from(data['order'] as Map)
+            : data;
+        final int loyaltyPointsEarned = _toInt(
+            orderNode['loyaltyPointsEarned'] ?? data['loyaltyPointsEarned']);
+        final int loyaltyPointsRedeemed = _toInt(
+            orderNode['loyaltyPointsRedeemed'] ??
+                data['loyaltyPointsRedeemed']);
+        final double loyaltyDiscountAmount = _toDouble(
+            orderNode['loyaltyDiscountAmount'] ??
+                data['loyaltyDiscountAmount']);
+        final double referralDiscountAmount = _toDouble(
+            orderNode['referralDiscountAmount'] ??
+                data['referralDiscountAmount']);
+        final String loyaltyPointsName =
+            Get.isRegistered<LoyaltyController>()
+                ? Get.find<LoyaltyController>().pointsName
+                : '';
         final serverTotalPrice = _toDouble(
           data['totalPrice'],
           fallback:
@@ -709,6 +790,11 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
             appDiscountApplied: appDiscountApplied,
             appDiscountAmount: appDiscountAmount,
             appDiscountName: appDiscountName,
+            loyaltyPointsEarned: loyaltyPointsEarned,
+            loyaltyPointsRedeemed: loyaltyPointsRedeemed,
+            loyaltyDiscountAmount: loyaltyDiscountAmount,
+            referralDiscountAmount: referralDiscountAmount,
+            loyaltyPointsName: loyaltyPointsName,
           );
         } else if (selectedMethod == 'Tabby') {
           await tabbyPaymentRequest(
@@ -723,11 +809,17 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
             appDiscountApplied: appDiscountApplied,
             appDiscountAmount: appDiscountAmount,
             appDiscountName: appDiscountName,
+            loyaltyPointsEarned: loyaltyPointsEarned,
+            loyaltyPointsRedeemed: loyaltyPointsRedeemed,
+            loyaltyDiscountAmount: loyaltyDiscountAmount,
+            referralDiscountAmount: referralDiscountAmount,
+            loyaltyPointsName: loyaltyPointsName,
           );
         } else if (selectedMethod == 'Tamara') {
           await tamaraPaymentRequest(
             orderId: data['_id'],
             totalAmount: payableTotalPrice,
+            shippingAmount: standardShippingPrice,
             customer: {
               "name": shippingAdress?['name'] ?? '',
               "email": shippingAdress?['email'] ?? '',
@@ -737,6 +829,11 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
             appDiscountApplied: appDiscountApplied,
             appDiscountAmount: appDiscountAmount,
             appDiscountName: appDiscountName,
+            loyaltyPointsEarned: loyaltyPointsEarned,
+            loyaltyPointsRedeemed: loyaltyPointsRedeemed,
+            loyaltyDiscountAmount: loyaltyDiscountAmount,
+            referralDiscountAmount: referralDiscountAmount,
+            loyaltyPointsName: loyaltyPointsName,
           );
         } else {
           final navigationProvider = Get.put(BottomNavigationController());
@@ -753,18 +850,23 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
                 appDiscountApplied: appDiscountApplied,
                 appDiscountAmount: appDiscountAmount,
                 appDiscountName: appDiscountName,
+                loyaltyPointsEarned: loyaltyPointsEarned,
+                loyaltyPointsRedeemed: loyaltyPointsRedeemed,
+                loyaltyDiscountAmount: loyaltyDiscountAmount,
+                referralDiscountAmount: referralDiscountAmount,
+                loyaltyPointsName: loyaltyPointsName,
               ));
         }
         print('Order Created: $data');
       } else {
         final msg = _extractServerMessage(response.body);
-        EasyLoading.showError('Create order failed: $msg');
+        EasyLoading.showError('payment_create_order_failed_msg'.trParams({'error': msg}));
         print('Failed to create order: ${response.statusCode}');
         print('Response: ${response.body}');
       }
     } catch (e) {
       _usercontroller.iscardLoading.value = false;
-      EasyLoading.showError('Create order error: ${e.toString()}');
+      EasyLoading.showError('payment_create_order_error'.trParams({'error': e.toString()}));
       print('Error creating order: $e');
     }
   }
@@ -821,9 +923,14 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
     bool appDiscountApplied = false,
     double appDiscountAmount = 0.0,
     String appDiscountName = '',
+    int loyaltyPointsEarned = 0,
+    int loyaltyPointsRedeemed = 0,
+    double loyaltyDiscountAmount = 0.0,
+    double referralDiscountAmount = 0.0,
+    String loyaltyPointsName = '',
   }) async {
     final url = Uri.parse("https://api.tabby.ai/api/v2/checkout");
-    EasyLoading.show(status: 'Please wait...');
+    EasyLoading.show(status: 'payment_please_wait'.tr);
 
     final name = (customer?['name'] as String? ?? '').trim();
     final email = (customer?['email'] as String? ?? '').trim();
@@ -892,7 +999,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
         }
 
         if (checkoutUrl.isEmpty) {
-          EasyLoading.showError('Invalid Tabby response structure');
+          EasyLoading.showError('payment_invalid_tabby'.tr);
           return;
         }
 
@@ -902,31 +1009,42 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
               appDiscountApplied: appDiscountApplied,
               appDiscountAmount: appDiscountAmount,
               appDiscountName: appDiscountName,
+              loyaltyPointsEarned: loyaltyPointsEarned,
+              loyaltyPointsRedeemed: loyaltyPointsRedeemed,
+              loyaltyDiscountAmount: loyaltyDiscountAmount,
+              referralDiscountAmount: referralDiscountAmount,
+              loyaltyPointsName: loyaltyPointsName,
             ));
       } else {
         final msg = _extractServerMessage(response.body);
-        EasyLoading.showError('Tabby init failed: $msg');
+        EasyLoading.showError('payment_tabby_init_failed'.trParams({'error': msg}));
         log('Tabby init failed: ${response.statusCode} ${response.body}');
       }
     } catch (e) {
       EasyLoading.dismiss();
-      EasyLoading.showError('Tabby init error: ${e.toString()}');
+      EasyLoading.showError('payment_tabby_init_error'.trParams({'error': e.toString()}));
     }
   }
 
   Future<void> tamaraPaymentRequest({
     required String orderId,
     required double totalAmount,
+    double shippingAmount = 0,
     Map<String, dynamic>? customer,
     String? userId,
     bool appDiscountApplied = false,
     double appDiscountAmount = 0.0,
     String appDiscountName = '',
+    int loyaltyPointsEarned = 0,
+    int loyaltyPointsRedeemed = 0,
+    double loyaltyDiscountAmount = 0.0,
+    double referralDiscountAmount = 0.0,
+    String loyaltyPointsName = '',
   }) async {
     final url = Uri.parse(Configss.paymentTamaraRequest);
     SharedPreferences sp = await SharedPreferences.getInstance();
     _usercontroller.token.value = sp.getString('token') ?? '';
-    EasyLoading.show(status: 'Please wait...');
+    EasyLoading.show(status: 'payment_please_wait'.tr);
 
     // Derive customer info and split name
     final name = (customer?['name'] as String? ?? '').trim();
@@ -942,12 +1060,20 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
     final Map<String, dynamic> payload = {
       "order_reference_id": orderId,
       "order_number": "ORD_$orderId",
+      // Amounts stay AED: the backend verifies total_amount.amount against
+      // the stored AED order total and overwrites it before calling Tamara,
+      // so a converted amount fails that check and a converted currency
+      // would not match the amount. Charging SAR needs the conversion to
+      // happen on the backend, next to its amount override.
       "total_amount": {
         "amount": totalAmount,
         "currency": "AED",
       },
+      // The order's real shipping amount (the website checkout sends its
+      // delivery charge here as well). A hard 0 while the total includes
+      // shipping makes the payload breakdown inconsistent for Tamara.
       "shipping_amount": {
-        "amount": 0,
+        "amount": shippingAmount,
         "currency": "AED",
       },
       "tax_amount": {
@@ -961,7 +1087,13 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
         "last_name": firstLast['last_name'],
         "phone_number": phone,
       },
-      "country_code": _selectedCountryCode,
+      // AE on purpose — NOT the shopper's selected country. Tamara
+      // validates the country/currency combination against the merchant
+      // account: the merchant is UAE and the charge is AED, so a Saudi or
+      // Kuwait country_code here is rejected as "Unsupported country
+      // currency combination". The website checkout sends "AE" as well.
+      // The shopper's country is saved on their address and order instead.
+      "country_code": "AE",
       "description": "Order for ${items.length} item(s) from Graba2z",
       "merchant_url": {
         "cancel": "${Configss.webBaseUrl}/payment/cancel",
@@ -994,7 +1126,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
         final String checkoutUrl =
             data['checkout_url'] ?? data['paymentUrl'] ?? '';
         if (checkoutUrl.isEmpty) {
-          EasyLoading.showError('Invalid Tamara response');
+          EasyLoading.showError('payment_invalid_tamara'.tr);
           return;
         }
         Get.to(() => WebViewScreen(
@@ -1003,15 +1135,38 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
               appDiscountApplied: appDiscountApplied,
               appDiscountAmount: appDiscountAmount,
               appDiscountName: appDiscountName,
+              loyaltyPointsEarned: loyaltyPointsEarned,
+              loyaltyPointsRedeemed: loyaltyPointsRedeemed,
+              loyaltyDiscountAmount: loyaltyDiscountAmount,
+              referralDiscountAmount: referralDiscountAmount,
+              loyaltyPointsName: loyaltyPointsName,
             ));
       } else {
-        final msg = _extractServerMessage(response.body);
-        EasyLoading.showError('Tamara init failed: $msg');
+        String msg = _extractServerMessage(response.body);
+        // The backend wraps Tamara's own response in the body's 'error'
+        // field — surface it next to the generic message: it carries
+        // Tamara's exact refusal reason (amount limits, consumer or
+        // country validation, ...), which 'message' alone hides.
+        try {
+          final bodyData = jsonDecode(response.body);
+          if (bodyData is Map && bodyData['error'] != null) {
+            final err = bodyData['error'];
+            final String detail = err is Map
+                ? (err['message'] ?? jsonEncode(err)).toString()
+                : err.toString();
+            if (detail.isNotEmpty && detail != msg) {
+              msg = '$msg - $detail';
+            }
+          }
+        } catch (_) {}
+        if (msg.length > 180) msg = '${msg.substring(0, 180)}...';
+        EasyLoading.showError(
+            'payment_tamara_init_failed'.trParams({'error': msg}));
         log('Tamara init failed: ${response.statusCode} ${response.body}');
       }
     } catch (e) {
       EasyLoading.dismiss();
-      EasyLoading.showError('Tamara init error: ${e.toString()}');
+      EasyLoading.showError('payment_tamara_init_error'.trParams({'error': e.toString()}));
     }
   }
 
@@ -1050,7 +1205,10 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
     final name = _splitName(fullName);
     return {
       "city": _usercontroller.city.value.replaceAll('"', ''),
-      "country_code": _selectedCountryCode,
+      // AE on purpose: must match the payload country/currency combination
+      // Tamara validates (see tamaraPaymentRequest). The real address text
+      // (city, street, region) still goes through as entered.
+      "country_code": "AE",
       "first_name": name['first_name'],
       "last_name": name['last_name'],
       "line1": _usercontroller.street.value.replaceAll('"', ''),
@@ -1081,11 +1239,16 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
     bool appDiscountApplied = false,
     double appDiscountAmount = 0.0,
     String appDiscountName = '',
+    int loyaltyPointsEarned = 0,
+    int loyaltyPointsRedeemed = 0,
+    double loyaltyDiscountAmount = 0.0,
+    double referralDiscountAmount = 0.0,
+    String loyaltyPointsName = '',
   }) async {
     final url = Uri.parse(Configss.paymentCardRequest); // <-- replace this
     SharedPreferences sp = await SharedPreferences.getInstance();
     _usercontroller.token.value = sp.getString('token') ?? '';
-    EasyLoading.show(status: 'Please wait...');
+    EasyLoading.show(status: 'payment_please_wait'.tr);
     final Map<String, dynamic> orderData = {
       "amount": totalAmount,
       "currencyCode": "AED",
@@ -1107,7 +1270,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
         final data = jsonDecode(response.body);
         final paymentUrl = data['paymentUrl']?.toString() ?? '';
         if (paymentUrl.isEmpty) {
-          EasyLoading.showError('Invalid payment response');
+          EasyLoading.showError('payment_invalid_response'.tr);
           return;
         }
         Get.to(() => WebViewScreen(
@@ -1116,10 +1279,15 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
               appDiscountApplied: appDiscountApplied,
               appDiscountAmount: appDiscountAmount,
               appDiscountName: appDiscountName,
+              loyaltyPointsEarned: loyaltyPointsEarned,
+              loyaltyPointsRedeemed: loyaltyPointsRedeemed,
+              loyaltyDiscountAmount: loyaltyDiscountAmount,
+              referralDiscountAmount: referralDiscountAmount,
+              loyaltyPointsName: loyaltyPointsName,
             ));
         print('payment order Created: $data');
       } else {
-        EasyLoading.showError('Failed to create order');
+        EasyLoading.showError('payment_failed_create'.tr);
         print('Failed to create order: ${response.statusCode}');
         print('Response: ${response.body}');
       }
@@ -1165,8 +1333,8 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            "Order Summary",
+          Text(
+            'payment_order_summary'.tr,
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
@@ -1175,27 +1343,27 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
           ),
           const SizedBox(height: 14),
           _buildSummaryRowWithStyle(
-            "Original Price",
+            'payment_original_price'.tr,
             formatPriceForSelected(originalTotal),
-            valueStyle: const TextStyle(
+            valueStyle: TextStyle(
               fontSize: 13,
-              color: Colors.grey,
+              color: themeOldPriceColor(),
               decoration: TextDecoration.lineThrough,
             ),
           ),
           const SizedBox(height: 12),
           _buildSummaryRowWithStyle(
-            "Discounted Price",
+            'payment_discounted_price'.tr,
             formatPriceForSelected(currentSubtotal),
-            valueStyle: const TextStyle(
+            valueStyle: TextStyle(
               fontSize: 13,
-              color: Color(0xFFD32F2F),
+              color: themePriceColor(),
               fontWeight: FontWeight.bold,
             ),
           ),
           const SizedBox(height: 12),
           _buildSummaryRowWithStyle(
-            "Total Savings",
+            'payment_total_savings'.tr,
             "- ${formatPriceForSelected(savings)}",
             titleStyle: const TextStyle(
               fontSize: 13,
@@ -1212,7 +1380,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
           const Divider(color: Colors.black12, height: 1),
           const SizedBox(height: 12),
           _buildSummaryRowWithStyle(
-            "Subtotal",
+            'payment_subtotal'.tr,
             formatPriceForSelected(currentSubtotal),
             valueStyle: const TextStyle(
               fontSize: 13,
@@ -1223,10 +1391,10 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
           if (_usercontroller.isHomeDelivery.value &&
               _deliveryCtrl.hasActiveDeliveryCharges) ...[
             _buildSummaryRowWithStyle(
-              "Shipping",
+              'checkout_shipping'.tr,
               standardShipping > 0
                   ? formatPriceForSelected(standardShipping)
-                  : "Free",
+                  : 'checkout_free'.tr,
             ),
             const SizedBox(height: 12),
           ],
@@ -1236,7 +1404,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
               (charge) => Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: _buildSummaryRowWithStyle(
-                  charge.name.isEmpty ? "Payment charge" : charge.name,
+                  charge.name.isEmpty ? 'payment_charge'.tr : charge.name,
                   formatPriceForSelected(charge.amount),
                   titleStyle: const TextStyle(
                     fontSize: 13,
@@ -1254,7 +1422,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
           ],
           if (firstOrderDiscount > 0) ...[
             _buildSummaryRowWithStyle(
-              "First order discount",
+              'payment_first_order_discount'.tr,
               "- ${formatPriceForSelected(firstOrderDiscount)}",
               titleStyle: const TextStyle(
                 fontSize: 13,
@@ -1270,7 +1438,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
             const SizedBox(height: 12),
           ],
           _buildSummaryRowWithStyle(
-            "VAT Included",
+            'payment_vat_included'.tr,
             "✓",
             valueStyle: const TextStyle(
               fontSize: 13,
@@ -1282,7 +1450,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
           const Divider(color: Colors.black12, height: 1),
           const SizedBox(height: 16),
           _buildSummaryRowWithStyle(
-            "Total Amount",
+            'payment_total_amount'.tr,
             formatPriceForSelected(displayTotal),
             titleStyle: const TextStyle(
               fontSize: 14,
@@ -1361,7 +1529,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(
                 Icons.receipt_long_outlined,
@@ -1370,7 +1538,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
               ),
               SizedBox(width: 10),
               Text(
-                "Payment Charges",
+                'payment_charges_title'.tr,
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.bold,
@@ -1395,7 +1563,7 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
             (charge) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: _buildPaymentChargeLine(
-                charge.name.isEmpty ? 'Payment charge' : charge.name,
+                charge.name.isEmpty ? 'payment_charge'.tr : charge.name,
                 charge.amount,
               ),
             ),
@@ -1442,46 +1610,46 @@ class _PaymentMethodScreenState extends State<PaymentMethodScreen> {
     if (allowedPaymentMethods.contains('card')) {
       active.add({
         'value': 'Card',
-        'title': 'Debit/Credit Card',
+        'title': 'payment_card_title'.tr,
         'logo': _buildCardLogos(),
         'expand': _buildPaymentOptionExpandContent('Card',
-            "You'll be redirected to Debit/Credit Card to complete your purchase."),
+            'payment_redirect_card'.tr),
       });
     }
     if (allowedPaymentMethods.contains('tabby')) {
       active.add({
         'value': 'Tabby',
-        'title': 'Pay later with Tabby',
+        'title': 'payment_tabby_title'.tr,
         'logo': _buildTabbyLogo(),
         'expand': _buildPaymentOptionExpandContent('Tabby',
-            "You'll be redirected to Tabby to complete your purchase."),
+            'payment_redirect_tabby'.tr),
       });
     }
     if (allowedPaymentMethods.contains('tamara')) {
       active.add({
         'value': 'Tamara',
-        'title': 'Tamara - Monthly payments. Sharia compliant',
+        'title': 'payment_tamara_title'.tr,
         'logo': _buildTamaraLogo(),
         'expand': _buildPaymentOptionExpandContent('Tamara',
-            "You'll be redirected to Tamara to complete your purchase."),
+            'payment_redirect_tamara'.tr),
       });
     }
     if (allowedPaymentMethods.contains('cod')) {
       active.add({
         'value': 'COD',
-        'title': 'Cash on Delivery (COD)',
+        'title': 'payment_cod'.tr,
         'logo': const SizedBox.shrink(),
         'expand': _buildPaymentOptionExpandContent(
-            'COD', "Pay with cash upon delivery."),
+            'COD', 'payment_cod_desc'.tr),
       });
     }
 
     if (active.isEmpty) {
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.symmetric(vertical: 16.0),
         child: Center(
           child: Text(
-            "No payment methods are available for the items in your cart. Please contact support.",
+            'payment_no_methods'.tr,
             textAlign: TextAlign.center,
             style: TextStyle(
                 color: Colors.red, fontSize: 14, fontWeight: FontWeight.w500),

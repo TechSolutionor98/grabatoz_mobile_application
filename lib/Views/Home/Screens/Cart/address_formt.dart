@@ -1,5 +1,6 @@
 import 'package:get/get.dart';
 import 'package:graba2z/Controllers/checkout_controller.dart';
+import 'package:graba2z/Utils/country_states.dart';
 import 'package:graba2z/Utils/packages.dart'; // for AuthController
 
 class AddressDetailsBottomSheet extends StatefulWidget {
@@ -26,19 +27,20 @@ class AddressDetailsBottomSheet extends StatefulWidget {
 }
 
 class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
-  String addressType = 'Home';
+  String addressType = 'home'.tr;
   String selectedState = 'Select State';
-  List<String> states = [
-    'Select State',
-    'Abu Dhabi',
-    'Ajman',
-    'Al Ain',
-    'Dubai',
-    'Fujairah',
-    'Ras Al Khaimah',
-    'Sharjah',
-    'Umm al-Qaywain',
-  ];
+
+  // Address country (the shopper's browsing country by default); the state
+  // list follows it — the same province data the website offers
+  // (country_states.dart). The country dropdown below used to be a disabled
+  // 'UAE'-only placeholder and the states were always UAE emirates.
+  String selectedCountryCode = defaultAddressCountryCode();
+  final List<AddressCountryOption> countryOptions = addressCountryOptions();
+
+  List<String> get states => [
+        'Select State',
+        ...(provincesForCountry(selectedCountryCode) ?? const <String>[]),
+      ];
 
   bool isDefault = false;
   final addressController = TextEditingController();
@@ -63,6 +65,17 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
     }
     if (widget.existingState != null && widget.existingState!.isNotEmpty) {
       final cleanState = widget.existingState!.replaceAll('"', '');
+      // If the stored state belongs to another country's provinces, switch
+      // the form to that country so the state stays selectable.
+      for (final entry in countryProvinces.entries) {
+        if (entry.value.contains(cleanState)) {
+          selectedCountryCode = entry.key;
+          break;
+        }
+      }
+      if (!countryOptions.any((o) => o.code == selectedCountryCode)) {
+        selectedCountryCode = countryOptions.first.code;
+      }
       if (states.contains(cleanState)) {
         selectedState = cleanState;
       }
@@ -85,6 +98,8 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
         await prefs.setString('guest_address', addressController.text.trim());
         await prefs.setString('guest_zip', zipCodeController.text.trim());
         await prefs.setString('guest_state', selectedState);
+        await prefs.setString(
+            'guest_country', countryNameForCode(selectedCountryCode));
         await prefs.setBool('Guest', true);
 
         _userController.homeNameController.text = nameController.text.trim();
@@ -92,6 +107,7 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
         _userController.city.value = cityController.text.trim();
         _userController.state.value = selectedState;
         _userController.zipcode.value = zipCodeController.text.trim();
+        _userController.country.value = countryNameForCode(selectedCountryCode);
         if (mounted) Navigator.pop(context);
       } else {
         _userController.saveAddress(
@@ -100,7 +116,7 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
           city: cityController.text.toString(),
           state: selectedState,
           zipCode: zipCodeController.text.toString(),
-          country: 'UAE',
+          country: countryNameForCode(selectedCountryCode),
         );
 
         // Also sync to AuthController for Edit Profile
@@ -113,7 +129,7 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
         _authController.address.value = addressController.text;
       }
     } else {
-      Get.snackbar('Warning', "Some fields are missing",
+      Get.snackbar('checkout_warning_title'.tr, 'checkout_missing_fields'.tr,
           backgroundColor: Colors.red, colorText: Colors.white);
     }
   }
@@ -148,50 +164,61 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
                     ),
                   ),
                   Text(
-                    'Address Details',
+                    'checkout_address_details'.tr,
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                   ),
                   SizedBox(height: 16),
                   Row(
                     children: [
-                      _buildRadioOption('Home'),
+                      _buildRadioOption('home'.tr),
                       SizedBox(width: 20),
-                      _buildRadioOption('Office'),
+                      _buildRadioOption('checkout_office'.tr),
                     ],
                   ),
                   SizedBox(height: 16),
                   if (widget.isforGuest) ...[
-                    _buildTextField('Name *', controller: nameController),
+                    _buildTextField('checkout_name_star'.tr, controller: nameController),
                     SizedBox(height: 12),
                   ],
-                  _buildTextField('Address *', controller: addressController),
+                  _buildTextField('checkout_address_star'.tr, controller: addressController),
                   SizedBox(height: 12),
-                  _buildTextField('Zip Code *', controller: zipCodeController),
+                  _buildTextField('checkout_zipcode_star'.tr, controller: zipCodeController),
                   SizedBox(height: 12),
-                  Text('Country'),
+                  Text('checkout_country_label'.tr),
                   SizedBox(height: 6),
                   DropdownButtonFormField<String>(
-                    initialValue: 'UAE',
-                    items: ['UAE']
-                        .map((country) => DropdownMenuItem<String>(
-                              value: country,
-                              child: Text(country),
+                    isExpanded: true,
+                    initialValue: selectedCountryCode,
+                    items: countryOptions
+                        .map((option) => DropdownMenuItem<String>(
+                              value: option.code,
+                              child: Text(option.displayName,
+                                  overflow: TextOverflow.ellipsis),
                             ))
                         .toList(),
-                    onChanged: null,
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() {
+                        selectedCountryCode = value;
+                        selectedState = 'Select State';
+                      });
+                    },
                     decoration: InputDecoration(
                       border: OutlineInputBorder(),
                     ),
                   ),
                   SizedBox(height: 12),
-                  Text('State/Region *'),
+                  Text('checkout_state_region'.tr),
                   SizedBox(height: 6),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    key: ValueKey('sheet-state-$selectedCountryCode'),
                     initialValue: selectedState,
                     items: states
                         .map((state) => DropdownMenuItem<String>(
                               value: state,
-                              child: Text(state),
+                              child: Text(state,
+                                  overflow: TextOverflow.ellipsis),
                             ))
                         .toList(),
                     onChanged: (value) {
@@ -204,7 +231,7 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
                     ),
                   ),
                   SizedBox(height: 12),
-                  _buildTextField('City *', controller: cityController),
+                  _buildTextField('checkout_city_star'.tr, controller: cityController),
                   SizedBox(height: 12),
                   SizedBox(height: 20),
                   Row(
@@ -212,7 +239,7 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
                       Expanded(
                         child: OutlinedButton(
                           onPressed: () => Navigator.pop(context),
-                          child: Text("Cancel"),
+                          child: Text('cancel'.tr),
                         ),
                       ),
                       SizedBox(width: 12),
@@ -229,7 +256,7 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
                                 ),
                                 onPressed: _saveAndSyncAddress,
                                 child: Text(
-                                  "Save Address",
+                                  'checkout_save_address'.tr,
                                   style: TextStyle(color: Colors.white),
                                 ),
                               ),
@@ -266,7 +293,7 @@ class _AddressDetailsBottomSheetState extends State<AddressDetailsBottomSheet> {
                     child: Container(
                       height: 10,
                       width: 10,
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         color: kPrimaryColor,
                         shape: BoxShape.circle,
                       ),

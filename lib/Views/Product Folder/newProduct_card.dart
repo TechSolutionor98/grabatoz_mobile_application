@@ -17,6 +17,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'dart:async';
 import 'package:graba2z/Controllers/review_update_bus.dart';
+import 'package:graba2z/Controllers/language_controller.dart';
+import 'package:graba2z/Controllers/home_controller.dart';
 
 import '../../Utils/packages.dart';
 
@@ -202,7 +204,7 @@ class _NewProductCardState extends State<NewProductCard> {
   void _showFavPopup({required bool added}) {
     showGeneralDialog(
       context: context,
-      barrierLabel: added ? 'Added to wishlist' : 'Removed from wishlist',
+      barrierLabel: added ? 'product_wishlist_added'.tr : 'product_wishlist_removed'.tr,
       barrierDismissible: false,
       barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 200),
@@ -227,7 +229,7 @@ class _NewProductCardState extends State<NewProductCard> {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    added ? 'Added to wishlist' : 'Removed from wishlist',
+                    added ? 'product_wishlist_added'.tr : 'product_wishlist_removed'.tr,
                     style: const TextStyle(
                         color: Colors.white, fontWeight: FontWeight.bold),
                   ),
@@ -281,7 +283,11 @@ class _NewProductCardState extends State<NewProductCard> {
     }
 
     // Extract subcategory name for display under product name (fallbacks to category/parentCategory)
+    // Product API embeds category WITHOUT nameAr, so we look up the Arabic name
+    // from HomeController's category/subcategory lists by ID.
     String subcategoryNameForCard = '';
+    String subcategoryNameArForCard = '';
+    String _lookupId = '';
     if (widget.prdouctList is Map) {
       final map = widget.prdouctList as Map;
       // Common API keys variations
@@ -297,17 +303,43 @@ class _NewProductCardState extends State<NewProductCard> {
 
       if (sc != null && (sc['name']?.toString().isNotEmpty ?? false)) {
         subcategoryNameForCard = sc['name'].toString();
+        subcategoryNameArForCard = sc['nameAr']?.toString() ?? '';
+        _lookupId = sc['_id']?.toString() ?? sc['id']?.toString() ?? '';
       } else {
         // Fallbacks to keep UI populated if subcategory is missing
         final cat = map['category'];
         if (cat is Map && (cat['name']?.toString().isNotEmpty ?? false)) {
           subcategoryNameForCard = cat['name'].toString();
+          subcategoryNameArForCard = cat['nameAr']?.toString() ?? '';
+          _lookupId = cat['_id']?.toString() ?? cat['id']?.toString() ?? '';
         } else {
           final pc = map['parentCategory'];
           if (pc is Map && (pc['name']?.toString().isNotEmpty ?? false)) {
             subcategoryNameForCard = pc['name'].toString();
+            subcategoryNameArForCard = pc['nameAr']?.toString() ?? '';
+            _lookupId = pc['_id']?.toString() ?? pc['id']?.toString() ?? '';
           }
         }
+      }
+      // If embedded object lacks nameAr, look it up from loaded categories by ID
+      if (subcategoryNameArForCard.trim().isEmpty && _lookupId.isNotEmpty) {
+        try {
+          final hc = Get.find<HomeController>();
+          for (final c in hc.category) {
+            if (c.sId == _lookupId && (c.nameAr?.trim().isNotEmpty ?? false)) {
+              subcategoryNameArForCard = c.nameAr!;
+              break;
+            }
+          }
+          if (subcategoryNameArForCard.trim().isEmpty) {
+            for (final s in hc.subcategory) {
+              if (s.sId == _lookupId && (s.nameAr?.trim().isNotEmpty ?? false)) {
+                subcategoryNameArForCard = s.nameAr!;
+                break;
+              }
+            }
+          }
+        } catch (_) {}
       }
     }
 
@@ -465,17 +497,24 @@ class _NewProductCardState extends State<NewProductCard> {
                   final maxH = constraints.maxHeight.isFinite
                       ? constraints.maxHeight
                       : 220.0;
-                  // Slightly smaller image on tighter cards
-                  final double _imgScale =
+                  final bool _isAr = Get.isRegistered<LanguageController>() &&
+                      Get.find<LanguageController>().isArabic;
+                  // Slightly smaller image on tighter cards.
+                  // Arabic text (name + category) takes more vertical room,
+                  // so shrink the image further in Arabic to avoid overflow.
+                  final double _imgScaleBase =
                       maxH < 190 ? 0.38 : (maxH < 210 ? 0.40 : 0.42);
-                  final imgSize = (maxH * _imgScale).clamp(90.0, 120.0);
-                  final gapBelowImage = 6.0; // was 8.0
-                  final gapBelowChip = 4.0; // was 6.0
-                  final gapTiny = 2.0;
+                  final double _imgScale =
+                      _isAr ? _imgScaleBase - 0.05 : _imgScaleBase;
+                  final imgSize = (maxH * _imgScale).clamp(80.0, 120.0);
+                  // Arabic glyphs render taller: shave vertical spacing to avoid overflow
+                  final gapBelowImage = _isAr ? 4.0 : 6.0; // was 8.0
+                  final gapBelowChip = _isAr ? 3.0 : 4.0; // was 6.0
+                  final gapTiny = _isAr ? 1.5 : 2.0;
                   final urlForImage =
                       ImageHelper.getUrl(imageUrlToDisplay ?? placeholderImage);
                   final addToCartH =
-                      26.0; // shave a bit to prevent 5px overflow
+                      _isAr ? 23.0 : 26.0; // shave a bit to prevent 5px overflow
                   return Column(
                     children: [
                       // Image
@@ -610,10 +649,18 @@ class _NewProductCardState extends State<NewProductCard> {
                                 children: [
                                   Text(
                                     (widget.prdouctList is Map
-                                            ? widget.prdouctList['name']
-                                                ?.toString()
+                                            ? (_isAr &&
+                                                    (widget.prdouctList['nameAr']
+                                                            ?.toString()
+                                                            .trim()
+                                                            .isNotEmpty ==
+                                                        true)
+                                                ? widget.prdouctList['nameAr']
+                                                    ?.toString()
+                                                : widget.prdouctList['name']
+                                                    ?.toString())
                                             : null) ??
-                                        "Product Name",
+                                        'product_name_fallback'.tr,
                                     maxLines: widget.maxLines,
                                     style: const TextStyle(
                                         fontSize: 10,
@@ -624,7 +671,14 @@ class _NewProductCardState extends State<NewProductCard> {
                                   if (subcategoryNameForCard.isNotEmpty) ...[
                                     gapTiny.heightbox,
                                     Text(
-                                      'Category: $subcategoryNameForCard',
+                                      'product_card_category'.trParams({
+                                        'category': (_isAr &&
+                                                subcategoryNameArForCard
+                                                    .trim()
+                                                    .isNotEmpty)
+                                            ? subcategoryNameArForCard
+                                            : subcategoryNameForCard
+                                      }),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
@@ -653,8 +707,8 @@ class _NewProductCardState extends State<NewProductCard> {
                                         RichText(
                                           text: TextSpan(
                                             children: [
-                                              const TextSpan(
-                                                text: "Inclusive VAT ",
+                                              TextSpan(
+                                                text: 'product_card_inclusive_vat'.tr,
                                                 style: TextStyle(
                                                     fontSize: 8,
                                                     fontWeight: FontWeight.w500,
@@ -662,10 +716,10 @@ class _NewProductCardState extends State<NewProductCard> {
                                               ),
                                               TextSpan(
                                                 text: currentPrice,
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                     fontSize: 10,
                                                     fontWeight: FontWeight.bold,
-                                                    color: kredColor),
+                                                    color: themePriceColor()),
                                               ),
                                             ],
                                           ),
@@ -673,10 +727,10 @@ class _NewProductCardState extends State<NewProductCard> {
                                         if (hasOffer)
                                           Text(
                                             "${_formatPrice(widget.prdouctList is Map ? widget.prdouctList['price'] : null)}",
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 8,
                                               fontWeight: FontWeight.bold,
-                                              color: kSecondaryColor,
+                                              color: themeOldPriceColor(),
                                               decoration:
                                                   TextDecoration.lineThrough,
                                               decorationColor: kredColor,
@@ -743,7 +797,7 @@ class _NewProductCardState extends State<NewProductCard> {
                                           // ...existing WhatsApp code...
                                         },
                                         child: Text(
-                                          'Check Availability',
+                                          'product_card_check_availability'.tr,
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
                                             color: kPrimaryColor,
@@ -780,6 +834,8 @@ class _NewProductCardState extends State<NewProductCard> {
                                       final String productName =
                                           (map['name'] ?? 'Unknown Product')
                                               .toString();
+                                      final String productNameAr =
+                                          (map['nameAr'] ?? '').toString();
 
                                       // Price: prefer offerPrice if > 0
                                       final double offerP =
@@ -790,8 +846,8 @@ class _NewProductCardState extends State<NewProductCard> {
                                           offerP > 0 ? offerP : regularP;
 
                                       if (finalPrice <= 0) {
-                                        Get.snackbar('Info',
-                                            'Price not available for this product.');
+                                        Get.snackbar('product_card_info'.tr,
+                                            'product_card_price_unavailable'.tr);
                                         return;
                                       }
 
@@ -831,6 +887,7 @@ class _NewProductCardState extends State<NewProductCard> {
                                         CartOtherInfo(
                                           productId: productId,
                                           productName: productName,
+                                          productNameAr: productNameAr,
                                           productImage: productImageForCart,
                                           productPrice: finalPrice,
                                           originalPrice: regularP > finalPrice
@@ -844,8 +901,8 @@ class _NewProductCardState extends State<NewProductCard> {
                                       // Feedback
                                       widget.onAddedToCart?.call();
                                     } catch (e) {
-                                      Get.snackbar('Error',
-                                          'Failed to add item to cart.');
+                                      Get.snackbar('product_error_title'.tr,
+                                          'product_add_to_cart_failed'.tr);
                                     }
                                   },
                                   child: isOutOfStock
@@ -870,8 +927,8 @@ class _NewProductCardState extends State<NewProductCard> {
                                                   height: 12,
                                                 ),
                                                 const SizedBox(width: 4),
-                                                const Text(
-                                                  "Add to Cart",
+                                                Text(
+                                                  'product_add_to_cart'.tr,
                                                   style: TextStyle(
                                                     color: kdefblackColor,
                                                     fontSize: 10,
@@ -910,7 +967,7 @@ class _NewProductCardState extends State<NewProductCard> {
                     .white, // Consider defining this color in your constants
               ),
               child: Text(
-                "${widget.prdouctList['discount']}% OFF",
+                'product_card_discount_off'.trParams({'discount': widget.prdouctList['discount'].toString()}),
                 style: const TextStyle(
                   color: kSecondaryColor,
                   fontSize: 6,

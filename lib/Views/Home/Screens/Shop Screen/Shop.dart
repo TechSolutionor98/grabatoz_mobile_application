@@ -26,6 +26,7 @@ class Shop extends StatefulWidget {
   final String? parentType;
   final String? displayTitle;
   final String? slug;
+  final String? parentCategoryId;
 
   const Shop({
     Key? key,
@@ -33,6 +34,7 @@ class Shop extends StatefulWidget {
     required this.parentType,
     this.displayTitle,
     this.slug,
+    this.parentCategoryId,
   }) : super(key: key);
 
   @override
@@ -44,7 +46,7 @@ class _ShopState extends State<Shop> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late final String _controllerTag;
 
-  static const int pageSize = 12;
+  static const int pageSize = 60;
   int visibleCount = pageSize;
 
   // Current title - changes when category is selected
@@ -79,6 +81,7 @@ class _ShopState extends State<Shop> {
     controller.fetchProducts(
       id: widget.id,
       parentType: widget.parentType,
+      fallbackParentId: widget.parentCategoryId,
     );
     log("Fetching products for id=${widget.id}, parentType=${widget.parentType}");
 
@@ -117,6 +120,7 @@ class _ShopState extends State<Shop> {
     controller.fetchProducts(
       id: widget.id,
       parentType: widget.parentType,
+      fallbackParentId: widget.parentCategoryId,
     );
     log("Route category changed, fetching products for id=${widget.id}, parentType=${widget.parentType}");
   }
@@ -147,11 +151,11 @@ class _ShopState extends State<Shop> {
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: const [
+                children: [
                   Icon(Icons.shopping_cart, color: Colors.white, size: 24),
                   SizedBox(width: 8),
                   Text(
-                    'Added to cart',
+                    'shop_added_to_cart'.tr,
                     style: TextStyle(
                         color: Colors.white, fontWeight: FontWeight.bold),
                   ),
@@ -169,6 +173,20 @@ class _ShopState extends State<Shop> {
   }
 
   String _sortLabel = 'Newest First';
+
+  /// Translated label for the sort button (internal value stays English for logic).
+  String get _sortDisplayLabel {
+    switch (_sortLabel) {
+      case 'Price: Low to High':
+        return 'shop_sort_price_low'.tr;
+      case 'Price: High to Low':
+        return 'shop_sort_price_high'.tr;
+      case 'Name: A to Z':
+        return 'shop_sort_name_az'.tr;
+      default:
+        return 'shop_sort_newest'.tr;
+    }
+  }
   bool _sortMenuOpen = false;
 
   Widget _sortMenuButton() {
@@ -185,13 +203,17 @@ class _ShopState extends State<Shop> {
           _fetchActiveProducts();
         }
       },
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 'Newest First', child: Text('Newest First')),
+      itemBuilder: (_) => [
         PopupMenuItem(
-            value: 'Price: Low to High', child: Text('Price: Low to High')),
+            value: 'Newest First', child: Text('shop_sort_newest'.tr)),
         PopupMenuItem(
-            value: 'Price: High to Low', child: Text('Price: High to Low')),
-        PopupMenuItem(value: 'Name: A to Z', child: Text('Name: A to Z')),
+            value: 'Price: Low to High',
+            child: Text('shop_sort_price_low'.tr)),
+        PopupMenuItem(
+            value: 'Price: High to Low',
+            child: Text('shop_sort_price_high'.tr)),
+        PopupMenuItem(
+            value: 'Name: A to Z', child: Text('shop_sort_name_az'.tr)),
       ],
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -205,7 +227,7 @@ class _ShopState extends State<Shop> {
           children: [
             Expanded(
               child: Text(
-                _sortLabel,
+                _sortDisplayLabel,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.black),
               ),
@@ -248,11 +270,13 @@ class _ShopState extends State<Shop> {
       id: _activeProductId,
       parentType: _activeParentType,
       makeIds: _selectedMakeIds,
+      brandIds: _selectedBrandIds,
       modelIds: _selectedModelIds,
       seriesIds: _selectedSeriesIds,
       manufacturerIds: _selectedManufacturerIds,
       soldByIds: _selectedSoldByIds,
       sortBy: _sortApiValue(),
+      fallbackParentId: _filterCategoryId ?? widget.parentCategoryId,
     );
   }
 
@@ -526,7 +550,7 @@ class _ShopState extends State<Shop> {
       _filterDrawerVersion++;
     });
 
-    if (_hasSystemFilters || hadSystemFilters) {
+    if (_hasSystemFilters || hadSystemFilters || selectedBrandIds.isNotEmpty) {
       _fetchActiveProducts();
       log('System filter applied: makes=$selectedMakeIds, models=$selectedModelIds, series=$selectedSeriesIds, manufacturers=$selectedManufacturerIds, soldBy=$selectedSoldByIds');
       return;
@@ -679,7 +703,7 @@ class _ShopState extends State<Shop> {
         }
 
         if (controller.productList.isEmpty) {
-          return const Center(child: Text("No products found"));
+          return Center(child: Text('shop_no_products_found'.tr));
         }
 
         // Apply local filters first
@@ -721,12 +745,12 @@ class _ShopState extends State<Shop> {
                                   children: [
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
-                                      children: const [
+                                      children: [
                                         Icon(Icons.filter_list,
                                             size: 18, color: Colors.white),
                                         SizedBox(width: 4),
                                         Text(
-                                          'Filter',
+                                          'shop_filter_btn'.tr,
                                           style: TextStyle(
                                             color: Colors.white,
                                             fontSize: 12,
@@ -751,13 +775,16 @@ class _ShopState extends State<Shop> {
                         ),
                         Row(
                           children: [
-                            const Icon(Icons.inventory_2,
+                            Icon(Icons.inventory_2,
                                 size: 18, color: kPrimaryColor),
                             SizedBox(
                               width: 10,
                             ),
                             Text(
-                              '${filteredProducts.length} products found',
+                              'shop_products_found'.trParams({
+                                'count':
+                                    '${(controller.totalCount.value > filteredProducts.length) ? controller.totalCount.value : filteredProducts.length}'
+                              }),
                               style: const TextStyle(
                                   fontSize: 14, fontWeight: FontWeight.w700),
                               overflow: TextOverflow.ellipsis,
@@ -792,22 +819,44 @@ class _ShopState extends State<Shop> {
                 ),
               ),
             ),
-            // Load More reveals locally (server paging disabled when fetching 2.5k)
+            // Load More reveals locally first, then pages the server
+            // (60 products per page) when everything loaded is shown.
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                 child: Center(
-                  child: (visibleCount < displayable.length)
+                  child: (visibleCount < displayable.length ||
+                          controller.hasMore.value)
                       ? ElevatedButton(
                           style: _webLikeLoadMoreStyle(),
-                          onPressed: () {
-                            final total = displayable.length;
-                            final next = visibleCount + pageSize;
-                            setState(() {
-                              visibleCount = next > total ? total : next;
-                            });
-                          },
-                          child: const Text('Load More'),
+                          onPressed: controller.isLoadingMore.value
+                              ? null
+                              : () async {
+                                  if (visibleCount < displayable.length) {
+                                    final total = displayable.length;
+                                    final next = visibleCount + pageSize;
+                                    setState(() {
+                                      visibleCount =
+                                          next > total ? total : next;
+                                    });
+                                  } else {
+                                    await controller.loadMore();
+                                    if (mounted) {
+                                      setState(() {
+                                        visibleCount +=
+                                            ShopController.pageLimit;
+                                      });
+                                    }
+                                  }
+                                },
+                          child: controller.isLoadingMore.value
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2),
+                                )
+                              : Text('shop_load_more_btn'.tr),
                         )
                       : const SizedBox.shrink(),
                 ),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'package:graba2z/Utils/appcolors.dart';
+import 'package:graba2z/Controllers/language_controller.dart';
 
 class FilterDrawer extends StatefulWidget {
   final List<Map<String, String>> availableBrands;
@@ -22,6 +24,14 @@ class FilterDrawer extends StatefulWidget {
 }
 
 class _FilterDrawerState extends State<FilterDrawer> {
+  String _displayName(Map<String, String> item) {
+    final bool isAr = Get.isRegistered<LanguageController>() &&
+        Get.find<LanguageController>().isArabic;
+    final ar = (item['nameAr'] ?? '').trim();
+    if (isAr && ar.isNotEmpty) return ar;
+    return item['name'] ?? '';
+  }
+
   late Set<String> _selectedBrandIds;
   late Set<String> _selectedCategoryIds;
   late bool _isBrandExpanded;
@@ -58,7 +68,7 @@ class _FilterDrawerState extends State<FilterDrawer> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Filters',
+                    'shop_filters_title'.tr,
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
@@ -110,8 +120,8 @@ class _FilterDrawerState extends State<FilterDrawer> {
                           _selectedCategoryIds.clear();
                         });
                       },
-                      child: const Text(
-                        'Reset',
+                      child: Text(
+                        'shop_reset_btn'.tr,
                         style: TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.bold,
@@ -132,8 +142,8 @@ class _FilterDrawerState extends State<FilterDrawer> {
                         // Close drawer
                         Navigator.pop(context);
                       },
-                      child: const Text(
-                        'Apply',
+                      child: Text(
+                        'shop_apply_btn'.tr,
                         style: TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.bold,
@@ -165,7 +175,8 @@ class _FilterDrawerState extends State<FilterDrawer> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Brands (${widget.availableBrands.length})',
+                'shop_brands_count'.trParams(
+                    {'count': widget.availableBrands.length.toString()}),
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
@@ -182,17 +193,17 @@ class _FilterDrawerState extends State<FilterDrawer> {
         const SizedBox(height: 12),
         if (_isBrandExpanded) ...[
           if (widget.availableBrands.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(16),
               child: Text(
-                'No brands available',
+                'shop_no_brands'.tr,
                 style: TextStyle(color: Colors.grey),
               ),
             )
           else
             ...widget.availableBrands.map((brand) {
               final brandId = brand['id'] ?? '';
-              final brandName = brand['name'] ?? '';
+              final brandName = _displayName(brand);
               final isSelected = _selectedBrandIds.contains(brandId);
 
               return Padding(
@@ -264,7 +275,8 @@ class _FilterDrawerState extends State<FilterDrawer> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Categories (${widget.availableCategories.length})',
+                'shop_categories_count'.trParams(
+                    {'count': widget.availableCategories.length.toString()}),
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
@@ -281,17 +293,17 @@ class _FilterDrawerState extends State<FilterDrawer> {
         const SizedBox(height: 12),
         if (_isCategoryExpanded) ...[
           if (widget.availableCategories.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(16),
               child: Text(
-                'No categories available',
+                'shop_no_categories'.tr,
                 style: TextStyle(color: Colors.grey),
               ),
             )
           else
             ...widget.availableCategories.map((category) {
               final categoryId = category['id'] ?? '';
-              final categoryName = category['name'] ?? '';
+              final categoryName = _displayName(category);
               final isSelected = _selectedCategoryIds.contains(categoryId);
 
               return Padding(

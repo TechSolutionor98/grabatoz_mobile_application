@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/widgets.dart';
 import 'dart:convert';
+import 'dart:math';
 import 'package:get/get.dart';
 import 'package:graba2z/Api/Services/apiservices.dart';
 import 'package:graba2z/Configs/config.dart';
@@ -8,6 +9,8 @@ import 'package:graba2z/Controllers/addtocart.dart';
 import 'package:graba2z/Controllers/checkout_controller.dart';
 import 'package:graba2z/Controllers/deliveryController.dart';
 import 'package:graba2z/Controllers/first_user_discount_controller.dart';
+import 'package:graba2z/Controllers/loyalty_controller.dart';
+import 'package:graba2z/Controllers/referral_controller.dart';
 import 'package:graba2z/Utils/appcolors.dart';
 import 'package:graba2z/Utils/appextensions.dart';
 import 'package:graba2z/Utils/price_formatter.dart';
@@ -50,6 +53,10 @@ class _NewSummaryViewState extends State<NewSummaryView> {
   late DeliveryController _deliveryCtrl;
   final TextEditingController couponController = TextEditingController();
   bool _cartPricesHydrated = false;
+  Worker? _loyaltyQuoteWorker;
+  Worker? _referralQuoteWorker;
+  Worker? _referralSelectionWorker;
+  double? _lastQuotedSubtotal;
 
   double get _cartSubtotal => _cartNotifier.cartOtherInfoList.fold(
         0.0,
@@ -85,6 +92,37 @@ class _NewSummaryViewState extends State<NewSummaryView> {
     return discountController.previewDiscountAmount.value;
   }
 
+  double get _loyaltyDiscountAed {
+    if (!Get.isRegistered<LoyaltyController>()) return 0.0;
+    return Get.find<LoyaltyController>().checkoutDiscountAed;
+  }
+
+  double get _referralDiscountAed {
+    if (!Get.isRegistered<ReferralController>()) return 0.0;
+    return Get.find<ReferralController>().checkoutDiscountAed;
+  }
+
+  int _snapPoints(double value, int step, int balance) {
+    final effectiveStep = step <= 0 ? 1 : step;
+    final snapped = (value / effectiveStep).round() * effectiveStep;
+    if (snapped < 0) return 0;
+    if (snapped > balance) return balance;
+    return snapped;
+  }
+
+  void _maybeQuoteReferral(double subtotal) {
+    if (!Get.isRegistered<ReferralController>()) return;
+    final last = _lastQuotedSubtotal;
+    if (last != null && (subtotal - last).abs() <= 0.01) return;
+    // Set BEFORE calling so a build/quote feedback loop cannot form.
+    _lastQuotedSubtotal = subtotal;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!Get.isRegistered<ReferralController>()) return;
+      Get.find<ReferralController>().quoteCheckout(subtotal);
+    });
+  }
+
   double _toDouble(dynamic value) {
     if (value == null) return 0.0;
     if (value is num) return value.toDouble();
@@ -94,12 +132,12 @@ class _NewSummaryViewState extends State<NewSummaryView> {
   Future<void> _openProductDetailsFromSummary(CartOtherInfo cartItem) async {
     final String productId = cartItem.productId?.toString() ?? '';
     if (productId.isEmpty) {
-      Get.snackbar('Warning', 'Missing product ID');
+      Get.snackbar('checkout_warning_title'.tr, 'cart_missing_product_id'.tr);
       return;
     }
 
     try {
-      EasyLoading.show(status: 'Loading product details...');
+      EasyLoading.show(status: 'checkout_loading_details'.tr);
       final uri = Uri.parse('${Configss.baseUrl}/api/products/$productId');
       final res = await http.get(uri);
       if (res.statusCode != 200) {
@@ -150,7 +188,7 @@ class _NewSummaryViewState extends State<NewSummaryView> {
       final rawReviews = product['reviews'] ?? product['productReviews'];
       if (rawReviews is List) reviews = rawReviews;
 
-      String name = product['name']?.toString() ?? cartItem.productName ?? 'Unknown Product';
+      String name = product['name']?.toString() ?? cartItem.productName ?? 'cart_unknown_product'.tr;
 
       String brandName = '';
       final brandField = product['brand'] ?? product['brandName'];
@@ -202,8 +240,8 @@ class _NewSummaryViewState extends State<NewSummaryView> {
       String price = product['price']?.toString() ?? product['regularPrice']?.toString() ?? cartItem.cartBasePrice.toString();
       String stockStatus = product['stockStatus']?.toString() ??
           ((product['stock'] is num && (product['stock'] as num) > 0)
-              ? 'Available'
-              : 'Out of Stock');
+              ? 'cart_stock_available'.tr
+              : 'cart_stock_out'.tr);
       String stockCount = (product['stock'] ??
               product['countInStock'] ??
               product['stockCount'] ??
@@ -239,7 +277,7 @@ class _NewSummaryViewState extends State<NewSummaryView> {
           ));
     } catch (e) {
       EasyLoading.dismiss();
-      Get.snackbar('Error', 'Failed to open product details');
+      Get.snackbar('checkout_error_title'.tr, 'checkout_failed_open_details'.tr);
     }
   }
 
@@ -309,8 +347,29 @@ class _NewSummaryViewState extends State<NewSummaryView> {
   void initState() {
     super.initState();
     _deliveryCtrl = Get.find<DeliveryController>();
+    if (Get.isRegistered<LoyaltyController>()) {
+      _loyaltyQuoteWorker =
+          ever(Get.find<LoyaltyController>().checkoutQuote, (_) {
+        _syncSummaryTotals();
+      });
+    }
+    if (Get.isRegistered<ReferralController>()) {
+      final referralCtrl = Get.find<ReferralController>();
+      _referralQuoteWorker = ever(referralCtrl.checkoutQuote, (_) {
+        _syncSummaryTotals();
+      });
+      _referralSelectionWorker = ever(referralCtrl.checkoutRewardId, (_) {
+        _syncSummaryTotals();
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncSummaryTotals();
+      if (Get.isRegistered<ReferralController>()) {
+        // Set BEFORE calling (see _maybeQuoteReferral) so build() does
+        // not immediately fire a duplicate quote for the same subtotal.
+        _lastQuotedSubtotal = _cartSubtotal;
+        Get.find<ReferralController>().quoteCheckout(_cartSubtotal);
+      }
       _hydrateCartPricesFromProducts();
       if (!mounted || !Get.isRegistered<FirstUserDiscountController>()) return;
       final discountController = Get.find<FirstUserDiscountController>();
@@ -330,25 +389,39 @@ class _NewSummaryViewState extends State<NewSummaryView> {
     });
   }
 
+  @override
+  void dispose() {
+    _loyaltyQuoteWorker?.dispose();
+    _referralQuoteWorker?.dispose();
+    _referralSelectionWorker?.dispose();
+    super.dispose();
+  }
+
   void _syncSummaryTotals() {
     final subtotal = _cartSubtotal;
     _userController.subtotalAmount.value = subtotal;
     _cartNotifier.deliveryFeeCharge.value = _shippingChargeFor(subtotal);
-    _cartNotifier.totalAmount.value = _totalBeforeFirstOrderDiscount(subtotal);
+    final total = (_totalBeforeFirstOrderDiscount(subtotal) -
+            _loyaltyDiscountAed -
+            _referralDiscountAed)
+        .clamp(0.0, double.infinity)
+        .toDouble();
+    _cartNotifier.totalAmount.value = total;
   }
 
   @override
   Widget build(BuildContext context) {
     final subtotal = _cartSubtotal;
+    _maybeQuoteReferral(subtotal);
 
     return Column(
       children: [
-        const Padding(
+        Padding(
           padding: EdgeInsets.symmetric(horizontal: 4.0, vertical: 6),
           child: Row(
             children: [
               Text(
-                'Delivery Details',
+                'checkout_delivery_details'.tr,
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.bold,
@@ -366,7 +439,7 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Home Delivery',
+                        'checkout_home_delivery'.tr,
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                       Row(),
@@ -379,11 +452,11 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Store Pickup',
+                        'checkout_store_pickup'.tr,
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                       Row(),
-                      Text("Phone: ${widget.phone}"),
+                      Text('checkout_phone_colon'.trParams({'phone': widget.phone})),
                       Text(widget.companyName),
                       Text(widget.companyAddress),
                     ],
@@ -422,12 +495,12 @@ class _NewSummaryViewState extends State<NewSummaryView> {
               ),
             );
           }),
-        const Padding(
+        Padding(
           padding: EdgeInsets.symmetric(horizontal: 4.0, vertical: 6),
           child: Row(
             children: [
               Text(
-                'Order Notes (Optional)',
+                'checkout_order_notes'.tr,
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.bold,
@@ -440,20 +513,20 @@ class _NewSummaryViewState extends State<NewSummaryView> {
         TextFormField(
           controller: _userController.optionalNote,
           decoration: InputDecoration(
-              labelText: "Note",
+              labelText: 'checkout_note_label'.tr,
               hintStyle: TextStyle(color: Colors.grey),
-              hintText: "Write here",
+              hintText: 'checkout_note_hint'.tr,
               border: OutlineInputBorder(
                   borderSide: BorderSide(color: Colors.grey)),
               enabledBorder: OutlineInputBorder(
                   borderSide: BorderSide(color: Colors.grey))),
         ),
-        const Padding(
+        Padding(
           padding: EdgeInsets.symmetric(horizontal: 4.0, vertical: 10),
           child: Row(
             children: [
               Text(
-                'YOUR ORDER',
+                'checkout_your_order'.tr,
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.bold,
@@ -473,7 +546,7 @@ class _NewSummaryViewState extends State<NewSummaryView> {
             String formattedDate = cartItem.addedToCartTime != null
                 ? DateFormat('MMM dd, yyyy h:mm a')
                     .format(cartItem.addedToCartTime!)
-                : 'No Date';
+                : 'cart_no_date'.tr;
 
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 6),
@@ -554,9 +627,9 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                                 const SizedBox(height: 5),
                                 Text(
                                   formatPriceForSelected(cartItem.cartBasePrice * (cartItem.quantity ?? 0)),
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 12,
-                                    color: Colors.green,
+                                    color: themePriceColor(),
                                     fontWeight: FontWeight.w500,
                                   ),
                                 ),
@@ -570,14 +643,14 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            "Dated: $formattedDate",
+                            'cart_dated'.trParams({'date': formattedDate}),
                             style: const TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
                           Text(
-                            "Quantity: ${cartItem.quantity == 1 ? '1 pc' : '${cartItem.quantity} pcs'}",
+                            (cartItem.quantity == 1 ? 'checkout_quantity_pc'.trParams({'quantity': cartItem.quantity.toString()}) : 'checkout_quantity_pcs'.trParams({'quantity': cartItem.quantity.toString()})),
                             style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
@@ -595,14 +668,195 @@ class _NewSummaryViewState extends State<NewSummaryView> {
         Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // Loyalty points redemption (checkout)
+            Obx(() {
+              if (!Get.isRegistered<LoyaltyController>()) {
+                return const SizedBox.shrink();
+              }
+              final loyaltyCtrl = Get.find<LoyaltyController>();
+              final loyaltyAccount = loyaltyCtrl.account.value;
+              if (!loyaltyCtrl.isEnabled || loyaltyAccount == null) {
+                return const SizedBox.shrink();
+              }
+              final loyaltySettings = loyaltyCtrl.settings.value;
+              if (!loyaltyAccount.canRedeem) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8.0),
+                  child: defaultStyledContainer(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.stars,
+                                size: 20, color: kPrimaryColor),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '${loyaltyCtrl.pointsName}: ${loyaltyAccount.balance}',
+                                style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'loyalty_below_min'.trParams({
+                            'points':
+                                '${loyaltySettings?.minPointsToRedeem ?? 0}'
+                          }),
+                          style: const TextStyle(
+                              fontSize: 12, color: kmediumblackColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              final redeemStep = loyaltySettings?.redeemStep ?? 1;
+              final quote = loyaltyCtrl.checkoutQuote.value;
+              final sliderMax = max(1, loyaltyAccount.balance).toDouble();
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8.0),
+                child: defaultStyledContainer(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.stars,
+                              size: 20, color: kPrimaryColor),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${'loyalty_use_points'.tr} (${loyaltyCtrl.pointsName})',
+                              style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: min(
+                            loyaltyCtrl.checkoutPoints.value.toDouble(),
+                            sliderMax),
+                        min: 0,
+                        max: sliderMax,
+                        onChanged: (value) {
+                          loyaltyCtrl.checkoutPoints.value = _snapPoints(
+                              value, redeemStep, loyaltyAccount.balance);
+                        },
+                        onChangeEnd: (value) {
+                          final snapped = _snapPoints(
+                              value, redeemStep, loyaltyAccount.balance);
+                          loyaltyCtrl.checkoutPoints.value = snapped;
+                          loyaltyCtrl.quoteCheckout(_cartSubtotal, snapped);
+                        },
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '${loyaltyCtrl.checkoutPoints.value} ${loyaltyCtrl.pointsName}',
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w500),
+                          ),
+                          if (quote != null &&
+                              loyaltyCtrl.checkoutPoints.value > 0)
+                            Text(
+                              '= -${formatPriceForSelected(quote.discountAed)}',
+                              style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF2E7D32)),
+                            ),
+                        ],
+                      ),
+                      if (quote != null &&
+                          loyaltyCtrl.checkoutPoints.value > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            'max ${quote.maxPoints}',
+                            style: const TextStyle(
+                                fontSize: 11, color: kmediumblackColor),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+            // Referral reward selection (checkout)
+            Obx(() {
+              if (!Get.isRegistered<ReferralController>()) {
+                return const SizedBox.shrink();
+              }
+              final referralCtrl = Get.find<ReferralController>();
+              if (!referralCtrl.isEnabled) {
+                return const SizedBox.shrink();
+              }
+              final referralQuote = referralCtrl.checkoutQuote.value;
+              if (referralQuote == null) {
+                return const SizedBox.shrink();
+              }
+              final activeRewards = referralQuote.rewards
+                  .where((reward) => reward.isActive)
+                  .toList();
+              if (activeRewards.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8.0),
+                child: defaultStyledContainer(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'referral_reward_line'.tr,
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                      RadioListTile<String>(
+                        value: '',
+                        groupValue: referralCtrl.checkoutRewardId.value,
+                        onChanged: (value) {
+                          referralCtrl.checkoutRewardId.value = value ?? '';
+                          _syncSummaryTotals();
+                        },
+                        title: Text('referral_none'.tr),
+                      ),
+                      for (final reward in activeRewards)
+                        RadioListTile<String>(
+                          value: reward.id,
+                          groupValue: referralCtrl.checkoutRewardId.value,
+                          onChanged: (value) {
+                            referralCtrl.checkoutRewardId.value =
+                                value ?? '';
+                            _syncSummaryTotals();
+                          },
+                          title: Text(reward.description.isNotEmpty
+                              ? reward.description
+                              : reward.referralTypeName),
+                          subtitle: Text(
+                              '-${formatPriceForSelected(reward.quoteDiscountAed)}'),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            }),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8.0),
               child: defaultStyledContainer(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      "Order Summary",
+                    Text(
+                      'payment_order_summary'.tr,
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
@@ -612,29 +866,29 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                     const SizedBox(height: 16),
                     // Original Price
                     _buildSummaryRowWithStyle(
-                      "Original Price",
+                      'payment_original_price'.tr,
                       formatPriceForSelected(_cartOriginalTotal),
-                      valueStyle: const TextStyle(
+                      valueStyle: TextStyle(
                         fontSize: 13,
-                        color: Colors.grey,
+                        color: themeOldPriceColor(),
                         decoration: TextDecoration.lineThrough,
                       ),
                     ),
                     const SizedBox(height: 12),
                     // Discounted Price
                     _buildSummaryRowWithStyle(
-                      "Discounted Price",
+                      'payment_discounted_price'.tr,
                       formatPriceForSelected(subtotal),
-                      valueStyle: const TextStyle(
+                      valueStyle: TextStyle(
                         fontSize: 13,
-                        color: Color(0xFFD32F2F), // Red/Orange color
+                        color: themePriceColor(), // Red/Orange color
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                     const SizedBox(height: 12),
                     // Total Savings
                     _buildSummaryRowWithStyle(
-                      "Total Savings",
+                      'payment_total_savings'.tr,
                       "- ${formatPriceForSelected((_cartOriginalTotal - subtotal).clamp(0.0, double.infinity))}",
                       titleStyle: const TextStyle(
                         fontSize: 13,
@@ -652,7 +906,7 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                     const SizedBox(height: 12),
                     // Subtotal
                     _buildSummaryRowWithStyle(
-                      "Subtotal",
+                      'payment_subtotal'.tr,
                       formatPriceForSelected(subtotal),
                       valueStyle: const TextStyle(
                         fontSize: 13,
@@ -671,10 +925,10 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _buildSummaryRowWithStyle(
-                            "Shipping",
+                            'checkout_shipping'.tr,
                             fee > 0
                                 ? formatPriceForSelected(fee)
-                                : "Free",
+                                : 'checkout_free'.tr,
                           ),
                           const SizedBox(height: 12),
                         ],
@@ -689,8 +943,67 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                       return Column(
                         children: [
                           _buildSummaryRowWithStyle(
-                            "First order discount",
+                            'payment_first_order_discount'.tr,
                             "- ${formatPriceForSelected(firstOrderDiscount)}",
+                            titleStyle: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF2E7D32),
+                              fontWeight: FontWeight.bold,
+                            ),
+                            valueStyle: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF2E7D32),
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                      );
+                    }),
+                    Obx(() {
+                      if (!Get.isRegistered<LoyaltyController>()) {
+                        return const SizedBox.shrink();
+                      }
+                      final loyaltyCtrl = Get.find<LoyaltyController>();
+                      final loyaltyDiscount = loyaltyCtrl.checkoutDiscountAed;
+                      if (loyaltyDiscount <= 0) {
+                        return const SizedBox.shrink();
+                      }
+                      return Column(
+                        children: [
+                          _buildSummaryRowWithStyle(
+                            'loyalty_redeem_line'.trParams(
+                                {'name': loyaltyCtrl.pointsName}),
+                            "- ${formatPriceForSelected(loyaltyDiscount)}",
+                            titleStyle: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF2E7D32),
+                              fontWeight: FontWeight.bold,
+                            ),
+                            valueStyle: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF2E7D32),
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                      );
+                    }),
+                    Obx(() {
+                      if (!Get.isRegistered<ReferralController>()) {
+                        return const SizedBox.shrink();
+                      }
+                      final referralDiscount =
+                          Get.find<ReferralController>().checkoutDiscountAed;
+                      if (referralDiscount <= 0) {
+                        return const SizedBox.shrink();
+                      }
+                      return Column(
+                        children: [
+                          _buildSummaryRowWithStyle(
+                            'referral_reward_line'.tr,
+                            "- ${formatPriceForSelected(referralDiscount)}",
                             titleStyle: const TextStyle(
                               fontSize: 13,
                               color: Color(0xFF2E7D32),
@@ -708,7 +1021,7 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                     }),
                     // VAT Included
                     _buildSummaryRowWithStyle(
-                      "VAT Included",
+                      'payment_vat_included'.tr,
                       "✓",
                       valueStyle: const TextStyle(
                         fontSize: 13,
@@ -724,11 +1037,13 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                       final currentShipping = _shippingChargeFor(subtotal);
                       final currentTotalBeforeDiscount = subtotal + currentShipping;
                       final firstUserDiscount = _firstOrderDiscountAmount();
-                      final displayTotal =
-                          (currentTotalBeforeDiscount - firstUserDiscount)
-                              .clamp(0.0, double.infinity);
+                      final displayTotal = (currentTotalBeforeDiscount -
+                              firstUserDiscount -
+                              _loyaltyDiscountAed -
+                              _referralDiscountAed)
+                          .clamp(0.0, double.infinity);
                       return _buildSummaryRowWithStyle(
-                        "Total Amount",
+                        'payment_total_amount'.tr,
                         formatPriceForSelected(displayTotal),
                         titleStyle: const TextStyle(
                           fontSize: 14,
@@ -764,9 +1079,9 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                       ),
                     ),
                     child: Row(
-                      children: const [
+                      children: [
                         Text(
-                          "🎉 Free shipping is applied to this order.",
+                          'checkout_free_shipping_applied'.tr,
                           style: TextStyle(
                             color: Color(0xFF2E7D32), // Dark green text
                             fontSize: 13,
@@ -786,7 +1101,7 @@ class _NewSummaryViewState extends State<NewSummaryView> {
                 provider,
               ) {
                 return PrimaryButton(
-                  buttonText: "Continue to payment",
+                  buttonText: 'checkout_continue_to_payment'.tr,
                   onPressFunction: () async {
                     _userController.activeStep.value = 2;
                   },

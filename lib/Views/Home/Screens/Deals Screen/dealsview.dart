@@ -8,6 +8,8 @@ import 'package:graba2z/Utils/appextensions.dart';
 import '../../../../Controllers/addtocart.dart';
 import '../../../../Controllers/bottomController.dart';
 import '../../../../Controllers/deals_controller.dart';
+import 'package:graba2z/Controllers/home_controller.dart';
+import 'package:graba2z/Controllers/language_controller.dart';
 import '../../../../Utils/appcolors.dart';
 import '../../../../Widgets/customappbar.dart';
 import '../../../../Configs/config.dart';
@@ -49,6 +51,7 @@ class _offerDealsState extends State<offerDeals> {
   Map<String, String> _brandLookup = {};
   List<Map<String, String>> _availableBrands = [];
   List<Map<String, String>> _availableCategories = [];
+  final Map<String, String> _brandArLookup = {};
   Set<String> _selectedBrandIds = {};
   Set<String> _selectedCategoryIds = {};
 
@@ -145,10 +148,12 @@ class _offerDealsState extends State<offerDeals> {
           final id = (item['_id'] ?? item['id'] ?? '').toString().trim();
           if (id.isEmpty) continue;
 
-          final name = (item['name'] ?? item['nameAr'] ?? item['_name'] ?? 'Unknown Brand')
+          final name = (item['name'] ?? item['nameAr'] ?? item['_name'] ?? 'deals_unknown_brand'.tr)
               .toString()
               .trim();
-          brandLookup[id] = name.isEmpty ? 'Unknown Brand' : name;
+          brandLookup[id] = name.isEmpty ? 'deals_unknown_brand'.tr : name;
+          final nameAr = (item['nameAr'] ?? '').toString().trim();
+          if (nameAr.isNotEmpty) _brandArLookup[id] = nameAr;
         }
 
         if (mounted) {
@@ -181,11 +186,11 @@ class _offerDealsState extends State<offerDeals> {
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: const [
+                children: [
                   Icon(Icons.shopping_cart, color: Colors.white, size: 24),
                   SizedBox(width: 8),
                   Text(
-                    'Added to cart',
+                    'deals_added_to_cart'.tr,
                     style: TextStyle(
                         color: Colors.white, fontWeight: FontWeight.bold),
                   ),
@@ -203,6 +208,20 @@ class _offerDealsState extends State<offerDeals> {
   }
 
   String _sortLabel = 'Newest First';
+
+  /// Translated label for the sort button (internal value stays English for logic).
+  String get _sortDisplayLabel {
+    switch (_sortLabel) {
+      case 'Price: Low to High':
+        return 'deals_sort_price_low'.tr;
+      case 'Price: High to Low':
+        return 'deals_sort_price_high'.tr;
+      case 'Name: A to Z':
+        return 'deals_sort_name_az'.tr;
+      default:
+        return 'deals_sort_newest'.tr;
+    }
+  }
   bool _sortMenuOpen = false;
 
   Widget _sortMenuButton() {
@@ -213,13 +232,17 @@ class _offerDealsState extends State<offerDeals> {
         _sortLabel = val;
         _sortMenuOpen = false;
       }),
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 'Newest First', child: Text('Newest First')),
+      itemBuilder: (_) => [
         PopupMenuItem(
-            value: 'Price: Low to High', child: Text('Price: Low to High')),
+            value: 'Newest First', child: Text('deals_sort_newest'.tr)),
         PopupMenuItem(
-            value: 'Price: High to Low', child: Text('Price: High to Low')),
-        PopupMenuItem(value: 'Name: A to Z', child: Text('Name: A to Z')),
+            value: 'Price: Low to High',
+            child: Text('deals_sort_price_low'.tr)),
+        PopupMenuItem(
+            value: 'Price: High to Low',
+            child: Text('deals_sort_price_high'.tr)),
+        PopupMenuItem(
+            value: 'Name: A to Z', child: Text('deals_sort_name_az'.tr)),
       ],
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -233,7 +256,7 @@ class _offerDealsState extends State<offerDeals> {
           children: [
             Expanded(
               child: Text(
-                _sortLabel,
+                _sortDisplayLabel,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.black),
               ),
@@ -415,7 +438,9 @@ class _offerDealsState extends State<offerDeals> {
     }
 
     final Map<String, String> brandNameMap = {};
+    final Map<String, String> brandNameArMap = {};
     final Map<String, String> categoryNameMap = {};
+    final Map<String, String> categoryNameArMap = {};
 
     for (final product in controller.productList) {
       if (product is! Map<String, dynamic>) {
@@ -427,12 +452,14 @@ class _offerDealsState extends State<offerDeals> {
       String? brandId;
       String brandName = '';
 
+      String brandNameAr = '';
       if (brand is Map) {
         final brandMap = Map<String, dynamic>.from(brand);
         brandId = (brandMap['_id'] ?? brandMap['id'] ?? '').toString().trim();
         brandName = (brandMap['name'] ?? brandMap['nameAr'] ?? brandMap['_name'] ?? '')
             .toString()
             .trim();
+        brandNameAr = (brandMap['nameAr'] ?? '').toString().trim();
       } else if (brand is String) {
         brandId = brand.trim();
         brandName = _brandLookup[brandId] ?? '';
@@ -440,9 +467,13 @@ class _offerDealsState extends State<offerDeals> {
 
       if (brandId != null && brandId.isNotEmpty) {
         if (brandName.isEmpty) {
-          brandName = _brandLookup[brandId] ?? 'Brand';
+          brandName = _brandLookup[brandId] ?? 'deals_brand_fallback'.tr;
         }
         brandNameMap[brandId] = brandName;
+        final arName = brandNameAr.isNotEmpty
+            ? brandNameAr
+            : (_brandArLookup[brandId] ?? '');
+        if (arName.isNotEmpty) brandNameArMap[brandId] = arName;
       }
 
       // Extract deepest category level
@@ -461,7 +492,11 @@ class _offerDealsState extends State<offerDeals> {
           final id = (cat['_id'] ?? cat['id'])?.toString();
           final name = cat['name']?.toString();
           if (id != null && id.isNotEmpty && name != null && name.isNotEmpty) {
-            deepestCategory = {'id': id, 'name': name};
+            deepestCategory = {
+              'id': id,
+              'name': name,
+              'nameAr': cat['nameAr']?.toString() ?? '',
+            };
             break; // Stop at deepest level found
           }
         }
@@ -469,17 +504,51 @@ class _offerDealsState extends State<offerDeals> {
 
       if (deepestCategory != null) {
         categoryNameMap[deepestCategory['id']!] = deepestCategory['name']!;
+        var arName = (deepestCategory['nameAr'] ?? '').trim();
+        if (arName.isEmpty) {
+          // Product API embeds categories without nameAr: resolve by ID
+          try {
+            final hc = Get.find<HomeController>();
+            for (final s in hc.subcategory) {
+              if (s.sId == deepestCategory['id'] &&
+                  (s.nameAr?.trim().isNotEmpty ?? false)) {
+                arName = s.nameAr!;
+                break;
+              }
+            }
+            if (arName.isEmpty) {
+              for (final c in hc.category) {
+                if (c.sId == deepestCategory['id'] &&
+                    (c.nameAr?.trim().isNotEmpty ?? false)) {
+                  arName = c.nameAr!;
+                  break;
+                }
+              }
+            }
+          } catch (_) {}
+        }
+        if (arName.isNotEmpty) {
+          categoryNameArMap[deepestCategory['id']!] = arName;
+        }
       }
     }
 
     // Convert to sorted lists - only brands available in this deals page
     final brandsList = brandNameMap.entries
-        .map((e) => {'id': e.key, 'name': e.value})
+        .map((e) => {
+              'id': e.key,
+              'name': e.value,
+              'nameAr': brandNameArMap[e.key] ?? '',
+            })
         .toList();
     brandsList.sort((a, b) => (a['name'] ?? '').compareTo(b['name'] ?? ''));
 
     final categoriesList = categoryNameMap.entries
-        .map((e) => {'id': e.key, 'name': e.value})
+        .map((e) => {
+              'id': e.key,
+              'name': e.value,
+              'nameAr': categoryNameArMap[e.key] ?? '',
+            })
         .toList();
     categoriesList.sort((a, b) => (a['name'] ?? '').compareTo(b['name'] ?? ''));
 
@@ -570,7 +639,7 @@ class _offerDealsState extends State<offerDeals> {
           .map((w) => w.isNotEmpty ? '${w[0].toUpperCase()}${w.substring(1)}' : '')
           .join(' ');
     }
-    return 'Deals';
+    return 'deals_title'.tr;
   }
 
   @override
@@ -672,7 +741,7 @@ class _offerDealsState extends State<offerDeals> {
         }
 
         if (controller.productList.isEmpty) {
-          return const Center(child: Text("No products found"));
+          return Center(child: Text('deals_no_products_found'.tr));
         }
 
         // Get sorted products
@@ -717,12 +786,12 @@ class _offerDealsState extends State<offerDeals> {
                                   children: [
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
-                                      children: const [
+                                      children: [
                                         Icon(Icons.filter_list,
                                             size: 18, color: Colors.white),
                                         SizedBox(width: 4),
                                         Text(
-                                          'Filter',
+                                          'deals_filter_btn'.tr,
                                           style: TextStyle(
                                             color: Colors.white,
                                             fontSize: 12,
@@ -745,7 +814,7 @@ class _offerDealsState extends State<offerDeals> {
                         SizedBox(height: 8,),
                         Row(
                           children: [
-                            const Icon(Icons.inventory_2,
+                            Icon(Icons.inventory_2,
                                 size: 18, color: kPrimaryColor),
                             SizedBox(width: 10,),
                             Text(
@@ -813,7 +882,7 @@ class _offerDealsState extends State<offerDeals> {
                               visibleCount = next > total ? total : next;
                             });
                           },
-                          child: const Text('Load More'),
+                          child: Text('deals_load_more_btn'.tr),
                         )
                       : const SizedBox.shrink(),
                 ),

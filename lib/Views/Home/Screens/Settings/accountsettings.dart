@@ -1,5 +1,3 @@
-// ignore_for_file: use_build_context_synchronously
-
 import 'dart:developer';
 
 import 'package:get/get.dart';
@@ -22,6 +20,11 @@ import '../../../../Widgets/socialicon.dart';
 import '../../../Auth/signup.dart';
 import 'Modules/profile_menu_screen.dart';
 import 'package:graba2z/Controllers/country_controller.dart';
+import 'package:graba2z/Controllers/language_controller.dart';
+import 'package:graba2z/Controllers/loyalty_controller.dart';
+import 'package:graba2z/Controllers/referral_controller.dart';
+import 'package:graba2z/Views/Loyalty/loyalty_screen.dart';
+import 'package:graba2z/Views/Referrals/referral_screen.dart';
 import 'package:graba2z/Widgets/country_selector.dart';
 
 class Settings extends StatefulWidget {
@@ -69,7 +72,7 @@ class _SettingsState extends State<Settings> {
   Future<void> _launchURL(String url) async {
     if (url.isEmpty) {
       print('URL is empty, cannot launch.');
-      Get.snackbar("Error", "Link is not available.",
+      Get.snackbar('settings_error'.tr, 'settings_link_unavailable'.tr,
           snackPosition: SnackPosition.BOTTOM);
       return;
     }
@@ -78,12 +81,12 @@ class _SettingsState extends State<Settings> {
         await launchUrlString(url);
       } else {
         print('Could not launch $url (canLaunchUrlString returned false).');
-        Get.snackbar("Error", "Could not open link.",
+        Get.snackbar('settings_error'.tr, 'settings_link_open_failed'.tr,
             snackPosition: SnackPosition.BOTTOM);
       }
     } catch (e) {
       print('Exception trying to launch $url: $e');
-      Get.snackbar("Error", "Error opening link.",
+      Get.snackbar('settings_error'.tr, 'settings_link_error'.tr,
           snackPosition: SnackPosition.BOTTOM);
     }
   }
@@ -111,7 +114,7 @@ class _SettingsState extends State<Settings> {
     final navigationProvider = Get.put(BottomNavigationController());
     return Scaffold(
       appBar: CustomAppBar(
-        titleText: "Settings",
+        titleText: 'settings'.tr,
         showLeading: true,
         leadingWidget: Builder(
           builder: (context) {
@@ -229,7 +232,7 @@ class _SettingsState extends State<Settings> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  "Guest",
+                                  'settings_guest'.tr,
                                   style: Get.textTheme.headlineSmall!.copyWith(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 16,
@@ -245,7 +248,7 @@ class _SettingsState extends State<Settings> {
                                     // Navigate to Login screen
                                     context.route(Login());
                                   },
-                                  buttonText: "Login",
+                                  buttonText: 'settings_login'.tr,
                                 ),
                               ],
                             );
@@ -275,7 +278,7 @@ class _SettingsState extends State<Settings> {
                                     color: kSecondaryColor,
                                     width: 20,
                                     height: 20),
-                                title: const Text('Your Profile',
+                                title: Text('settings_your_profile'.tr,
                                     style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600)),
@@ -312,7 +315,7 @@ class _SettingsState extends State<Settings> {
                                     color: kSecondaryColor,
                                     width: 20,
                                     height: 20),
-                                title: Text('Order History',
+                                title: Text('settings_order_history'.tr,
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
@@ -344,7 +347,7 @@ class _SettingsState extends State<Settings> {
                                 context.route(TrackOrderScreen());
                               },
                               leading: Icon(Icons.local_shipping),
-                              title: Text('Track Order',
+                              title: Text('settings_track_order'.tr,
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -373,7 +376,7 @@ class _SettingsState extends State<Settings> {
                             },
                             leading: Image.asset("assets/icons/favor.png",
                                 color: kSecondaryColor, width: 20, height: 20),
-                            title: const Text('My WishList',
+                            title: Text('settings_wishlist'.tr,
                                 style: TextStyle(
                                     fontSize: 12, fontWeight: FontWeight.w600)),
                             trailing: const Icon(
@@ -386,6 +389,93 @@ class _SettingsState extends State<Settings> {
                           return Container();
                         }
                       }),
+                      // Grabian Points — visible to guests too (screen prompts login)
+                      Obx(() {
+                        final lc = Get.isRegistered<LoyaltyController>()
+                            ? Get.find<LoyaltyController>()
+                            : null;
+                        final settings = lc?.settings.value;
+                        final lang = Get.isRegistered<LanguageController>()
+                            ? Get.find<LanguageController>()
+                            : null;
+                        String name = 'loyalty_title'.tr;
+                        if (lc != null &&
+                            settings != null &&
+                            settings.pointsName.isNotEmpty) {
+                          name = (lang != null &&
+                                  lang.isArabic &&
+                                  settings.pointsNameAr.isNotEmpty)
+                              ? settings.pointsNameAr
+                              : settings.pointsName;
+                        }
+                        final bal = lc?.account.value;
+                        return ListTile(
+                          minLeadingWidth: 0,
+                          onTap: () => Get.to(() => const LoyaltyScreen()),
+                          leading: const Icon(Icons.stars,
+                              color: kSecondaryColor, size: 20),
+                          title: Text(name,
+                              style: TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w600)),
+                          subtitle: bal != null
+                              ? Text(
+                                  'loyalty_balance_subtitle'.trParams({
+                                    'points': '${bal.balance}',
+                                    'name': name,
+                                  }),
+                                  style: const TextStyle(fontSize: 11),
+                                )
+                              : null,
+                          trailing: const Icon(
+                            Icons.arrow_forward_ios,
+                            size: 16,
+                            color: kSecondaryColor,
+                          ),
+                        );
+                      }),
+                      Divider(
+                        height: 0,
+                        color: Colors.grey.withValues(alpha: .2),
+                      ),
+
+                      // Refer a Friend — only when the programme is enabled
+                      // and the backend says to show it in the profile.
+                      Obx(() {
+                        if (!Get.isRegistered<ReferralController>()) {
+                          return const SizedBox.shrink();
+                        }
+                        final rc = Get.find<ReferralController>();
+                        if (!rc.settingsLoaded.value ||
+                            !rc.isEnabled ||
+                            !(rc.settings.value?.showInProfile ?? false)) {
+                          return const SizedBox.shrink();
+                        }
+                        return Column(
+                          children: [
+                            ListTile(
+                              minLeadingWidth: 0,
+                              onTap: () =>
+                                  Get.to(() => const ReferralScreen()),
+                              leading: const Icon(Icons.card_giftcard,
+                                  color: kSecondaryColor, size: 20),
+                              title: Text(rc.programmeName,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600)),
+                              trailing: const Icon(
+                                Icons.arrow_forward_ios,
+                                size: 16,
+                                color: kSecondaryColor,
+                              ),
+                            ),
+                            Divider(
+                              height: 0,
+                              color: Colors.grey.withValues(alpha: .2),
+                            ),
+                          ],
+                        );
+                      }),
+
                       Divider(
                         height: 0,
                         color: Colors.grey.withValues(alpha: .2),
@@ -419,7 +509,7 @@ class _SettingsState extends State<Settings> {
                                   color: kSecondaryColor, size: 20)
                               : CountryFlag(selected.flagSvg,
                                   width: 32, height: 22),
-                          title: const Text('Country / Currency',
+                          title: Text('country_currency'.tr,
                               style: TextStyle(
                                   fontSize: 12, fontWeight: FontWeight.w600)),
                           subtitle: selected == null
@@ -428,6 +518,36 @@ class _SettingsState extends State<Settings> {
                                   '${selected.name} (${selected.currencyCode})',
                                   style: const TextStyle(fontSize: 11),
                                 ),
+                          trailing: const Icon(
+                            Icons.arrow_forward_ios,
+                            size: 16,
+                            color: kSecondaryColor,
+                          ),
+                        );
+                      }),
+                      Divider(
+                        height: 0,
+                        color: Colors.grey.withValues(alpha: .2),
+                      ),
+
+                      // Language — visible to guests too
+                      Obx(() {
+                        final lc = Get.isRegistered<LanguageController>()
+                            ? Get.find<LanguageController>()
+                            : null;
+                        final isAr = lc?.isArabic ?? false;
+                        return ListTile(
+                          minLeadingWidth: 0,
+                          onTap: () => showLanguageSelector(context),
+                          leading: const Icon(Icons.language_outlined,
+                              color: kSecondaryColor, size: 20),
+                          title: Text('language'.tr,
+                              style: const TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w600)),
+                          subtitle: Text(
+                            isAr ? 'العربية' : 'English',
+                            style: const TextStyle(fontSize: 11),
+                          ),
                           trailing: const Icon(
                             Icons.arrow_forward_ios,
                             size: 16,
@@ -452,7 +572,7 @@ class _SettingsState extends State<Settings> {
                         },
                         leading: Image.asset("assets/icons/info.png",
                             color: kSecondaryColor, width: 20, height: 20),
-                        title: const Text('About Us',
+                        title: Text('settings_about_us'.tr,
                             style: TextStyle(
                                 fontSize: 12, fontWeight: FontWeight.w600)),
                         trailing: const Icon(
@@ -475,7 +595,7 @@ class _SettingsState extends State<Settings> {
                         },
                         leading: Image.asset("assets/icons/policy.png",
                             color: kSecondaryColor, width: 20, height: 20),
-                        title: const Text('Privacy Policy',
+                        title: Text('settings_privacy_policy'.tr,
                             style: TextStyle(
                                 fontSize: 12, fontWeight: FontWeight.w600)),
                         trailing: const Icon(
@@ -498,7 +618,7 @@ class _SettingsState extends State<Settings> {
                         },
                         leading: Image.asset("assets/icons/terms.png",
                             color: kSecondaryColor, width: 20, height: 20),
-                        title: const Text('Terms & Conditions',
+                        title: Text('settings_terms_conditions'.tr,
                             style: TextStyle(
                                 fontSize: 12, fontWeight: FontWeight.w600)),
                         trailing: const Icon(
@@ -567,8 +687,8 @@ class _SettingsState extends State<Settings> {
                                         child: Column(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            const Text(
-                                              'Logout',
+                                            Text(
+                                              'settings_logout'.tr,
                                               style: TextStyle(
                                                 fontSize: 20,
                                                 color: kPrimaryColor,
@@ -578,8 +698,8 @@ class _SettingsState extends State<Settings> {
                                             Divider(
                                                 color: kdefgreyColor.withValues(
                                                     alpha: .2)),
-                                            const Text(
-                                              'Are you sure you want to log out?',
+                                            Text(
+                                              'settings_logout_confirm'.tr,
                                               style: TextStyle(
                                                 fontSize: 16,
                                                 fontWeight: FontWeight.w600,
@@ -610,9 +730,9 @@ class _SettingsState extends State<Settings> {
                                                             BorderRadius
                                                                 .circular(12),
                                                       ),
-                                                      child: const Center(
+                                                      child: Center(
                                                         child: Text(
-                                                          'Cancel',
+                                                          'cancel'.tr,
                                                           style: TextStyle(
                                                               color:
                                                                   kPrimaryColor,
@@ -671,9 +791,9 @@ class _SettingsState extends State<Settings> {
                                                             BorderRadius
                                                                 .circular(12),
                                                       ),
-                                                      child: const Center(
+                                                      child: Center(
                                                         child: Text(
-                                                          'Yes, Logout',
+                                                          'settings_logout_yes'.tr,
                                                           style: TextStyle(
                                                               color:
                                                                   kdefwhiteColor,
@@ -699,7 +819,7 @@ class _SettingsState extends State<Settings> {
                                   color: kSecondaryColor,
                                   width: 20,
                                   height: 20),
-                              title: const Text('Logout',
+                              title: Text('settings_logout'.tr,
                                   style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600)),
@@ -791,14 +911,14 @@ class _SettingsState extends State<Settings> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           FooterTile(
-                            title: "Categories",
+                            title: 'categories'.tr,
                             children: [
                               ListTile(
                                   dense: true,
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "Accessories & Components",
+                                    'settings_cat_accessories'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -819,7 +939,7 @@ class _SettingsState extends State<Settings> {
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "All in one",
+                                    'settings_cat_all_in_one'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -838,7 +958,7 @@ class _SettingsState extends State<Settings> {
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "Desktop",
+                                    'settings_cat_desktop'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -857,7 +977,7 @@ class _SettingsState extends State<Settings> {
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "Laptops",
+                                    'settings_cat_laptops'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -876,7 +996,7 @@ class _SettingsState extends State<Settings> {
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "Mobiles",
+                                    'settings_cat_mobiles'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -895,7 +1015,7 @@ class _SettingsState extends State<Settings> {
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "Monitors",
+                                    'settings_cat_monitors'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -914,7 +1034,7 @@ class _SettingsState extends State<Settings> {
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "Networking",
+                                    'settings_cat_networking'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -933,7 +1053,7 @@ class _SettingsState extends State<Settings> {
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "Printers & Copier",
+                                    'settings_cat_printers'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -944,7 +1064,7 @@ class _SettingsState extends State<Settings> {
                                         MaterialPageRoute(
                                             builder: (context) => bannerProduct(
                                                   brandname:
-                                                      "Print",
+                                                      "Printers & Copier",
                                                   displayTitle:
                                                       "Printers & Copier",
                                                 )));
@@ -954,7 +1074,7 @@ class _SettingsState extends State<Settings> {
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "Projector",
+                                    'settings_cat_projector'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -973,7 +1093,7 @@ class _SettingsState extends State<Settings> {
                                   contentPadding: EdgeInsets.zero,
                                   visualDensity: VisualDensity(vertical: -4),
                                   title: Text(
-                                    "Routers & Switches",
+                                    'settings_cat_routers'.tr,
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500),
@@ -993,14 +1113,14 @@ class _SettingsState extends State<Settings> {
                           ),
                           Divider(height: 1, color: Color(0xFFEEEEEE)),
                           FooterTile(
-                            title: "Legal",
+                            title: 'settings_footer_legal'.tr,
                             children: [
                               ListTile(
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "About Us",
+                                  'settings_about_us'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1013,7 +1133,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Contact Us",
+                                  'settings_contact_us'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1026,7 +1146,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Blog",
+                                  'settings_blog'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1039,7 +1159,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Shop",
+                                  'settings_shop'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1052,7 +1172,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Login",
+                                  'settings_login'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1064,7 +1184,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Register",
+                                  'settings_register'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1075,14 +1195,14 @@ class _SettingsState extends State<Settings> {
                           ),
                           Divider(height: 1, color: Color(0xFFEEEEEE)),
                           FooterTile(
-                            title: "Support",
+                            title: 'settings_footer_support'.tr,
                             children: [
                               ListTile(
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Refund and Return",
+                                  'settings_refund_return'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1095,7 +1215,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Cookies Policy",
+                                  'settings_cookies_policy'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1108,7 +1228,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Terms & Conditions",
+                                  'settings_terms_conditions'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1121,7 +1241,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Privacy Policy",
+                                  'settings_privacy_policy'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1134,7 +1254,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Disclaimer Policy",
+                                  'settings_disclaimer_policy'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1147,7 +1267,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Track Order",
+                                  'settings_track_order'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1159,7 +1279,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Wishlist",
+                                  'settings_footer_wishlist'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1171,7 +1291,7 @@ class _SettingsState extends State<Settings> {
                                 contentPadding: EdgeInsets.zero,
                                 visualDensity: VisualDensity(vertical: -4),
                                 title: Text(
-                                  "Cart",
+                                  'cart'.tr,
                                   style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w500),
@@ -1182,7 +1302,7 @@ class _SettingsState extends State<Settings> {
                           ),
                           Divider(height: 1, color: Color(0xFFEEEEEE)),
                           FooterTile(
-                            title: "Connect",
+                            title: 'settings_footer_connect'.tr,
                             children: [
                               Padding(
                                 padding:
@@ -1269,3 +1389,114 @@ class _SettingsState extends State<Settings> {
 //     ),
 //   ),
 // ),
+
+/// Bottom-sheet language switcher (English / العربية).
+///
+/// Follows the same visual style as [showCountrySelector]. Selecting a
+/// language persists it via [LanguageController] and applies it immediately
+/// (including the RTL layout flip for Arabic).
+Future<void> showLanguageSelector(BuildContext context) {
+  if (!Get.isRegistered<LanguageController>()) return Future.value();
+  final LanguageController lc = Get.find<LanguageController>();
+
+  return Get.bottomSheet(
+    Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 42,
+            height: 4,
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: Colors.grey.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          Text(
+            'select_language'.tr,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'language_hint'.tr,
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+          ),
+          const SizedBox(height: 12),
+          Obx(() {
+            final isAr = lc.isArabic;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _languageOption(
+                  lc,
+                  code: LanguageController.englishCode,
+                  nativeLabel: 'English',
+                  englishLabel: 'English',
+                  selected: !isAr,
+                ),
+                const SizedBox(height: 8),
+                _languageOption(
+                  lc,
+                  code: LanguageController.arabicCode,
+                  nativeLabel: 'العربية',
+                  englishLabel: 'Arabic',
+                  selected: isAr,
+                ),
+              ],
+            );
+          }),
+        ],
+      ),
+    ),
+    isScrollControlled: true,
+  );
+}
+
+Widget _languageOption(
+  LanguageController lc, {
+  required String code,
+  required String nativeLabel,
+  required String englishLabel,
+  required bool selected,
+}) {
+  return Material(
+    color: selected
+        ? Colors.green.withValues(alpha: 0.08)
+        : Colors.grey.withValues(alpha: 0.07),
+    borderRadius: BorderRadius.circular(12),
+    child: ListTile(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+      ),
+      contentPadding:
+          const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      leading: Icon(
+        Icons.language_outlined,
+        color: selected ? Colors.green : Colors.grey.shade500,
+      ),
+      title: Text(nativeLabel,
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+      subtitle: nativeLabel == englishLabel
+          ? null
+          : Text(
+              englishLabel,
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+            ),
+      trailing: Icon(
+        selected ? Icons.check_circle : Icons.radio_button_unchecked,
+        color: selected ? Colors.green : Colors.grey.shade400,
+        size: 24,
+      ),
+      onTap: () async {
+        await lc.setLanguage(code);
+        Get.back();
+      },
+    ),
+  );
+}

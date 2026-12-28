@@ -1,4 +1,5 @@
 import 'package:get/get.dart';
+import 'package:graba2z/Controllers/language_controller.dart';
 import 'package:graba2z/Views/Home/Screens/Shop%20Screen/Shop.dart';
 import '../Api/Models/menumodel.dart';
 import '../Utils/packages.dart';
@@ -6,18 +7,22 @@ import '../Views/Product Folder/new_all_products.dart';
 
 class CategoryTile extends StatefulWidget {
   final String title;
+  final String? titleAr;
   final String slug;
   final List<Child> children;
   final String id;
   final int level;
+  final String? rootParentId;
 
   const CategoryTile({
     Key? key,
     required this.title,
+    this.titleAr,
     required this.slug,
     required this.children,
     required this.id,
     this.level = 0,
+    this.rootParentId,
   }) : super(key: key);
 
   @override
@@ -26,6 +31,15 @@ class CategoryTile extends StatefulWidget {
 
 class _CategoryTileState extends State<CategoryTile> {
   bool _isExpanded = false;
+
+  String get _displayTitle {
+    final bool isAr = Get.isRegistered<LanguageController>() &&
+        Get.find<LanguageController>().isArabic;
+    if (isAr && (widget.titleAr?.trim().isNotEmpty ?? false)) {
+      return widget.titleAr!;
+    }
+    return widget.title;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +56,7 @@ class _CategoryTileState extends State<CategoryTile> {
       return ListTile(
         contentPadding: EdgeInsets.only(left: leftPadding, right: 20),
         title: Text(
-          widget.title,
+          _displayTitle,
           style: TextStyle(color: textColor),
         ),
         onTap: () {
@@ -52,7 +66,8 @@ class _CategoryTileState extends State<CategoryTile> {
           Get.to(() => Shop(
             id: widget.id,
             parentType: parentType,
-            displayTitle: widget.title,
+            displayTitle: _displayTitle,
+            parentCategoryId: widget.rootParentId ?? widget.id,
           ));
         },
       );
@@ -69,7 +84,7 @@ class _CategoryTileState extends State<CategoryTile> {
             Get.to(() => Shop(
               id: widget.id,
               parentType: parentType,
-              displayTitle: widget.title,
+              displayTitle: _displayTitle,
             ));
           },
           child: Container(
@@ -81,7 +96,7 @@ class _CategoryTileState extends State<CategoryTile> {
                 // ---------------- Text with proper overflow ----------------
                 Expanded(
                   child: Text(
-                    widget.title,
+                    _displayTitle,
                     style: TextStyle(
                         color: textColor, fontWeight: FontWeight.w600),
                     overflow: TextOverflow.ellipsis, // prevents overflow
@@ -95,7 +110,7 @@ class _CategoryTileState extends State<CategoryTile> {
                   },
                   child: Container(
                     padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       color: kPrimaryColor,
                       shape: BoxShape.circle,
                     ),
@@ -118,10 +133,12 @@ class _CategoryTileState extends State<CategoryTile> {
             children: widget.children.map((child) {
               return CategoryTile(
                 title: child.name,
+                titleAr: child.nameAr,
                 slug: child.slug,
                 id: child.id,
                 children: child.children,
                 level: widget.level + 1,
+                rootParentId: widget.rootParentId ?? widget.id,
               );
             }).toList(),
           ),

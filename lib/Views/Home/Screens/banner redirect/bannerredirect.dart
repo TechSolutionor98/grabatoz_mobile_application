@@ -6,6 +6,9 @@ import 'package:get/get_core/src/get_main.dart';
 import 'package:graba2z/Utils/appextensions.dart';
 import '../../../../Controllers/addtocart.dart';
 import '../../../../Controllers/bannerProductController.dart';
+import 'package:graba2z/Controllers/home_controller.dart';
+import 'package:graba2z/Controllers/brand_controller.dart';
+import 'package:graba2z/Controllers/language_controller.dart';
 import '../../../../Controllers/bottomController.dart';
 import '../../../../Utils/appcolors.dart';
 import '../../../../Widgets/customappbar.dart';
@@ -39,7 +42,7 @@ class _bannerProductState extends State<bannerProduct> {
 
   final bannerProductController controller = Get.put(bannerProductController());
 
-  static const int pageSize = 12;
+  static const int pageSize = 60;
   int visibleCount = pageSize;
 
   // Filter state
@@ -125,11 +128,11 @@ class _bannerProductState extends State<bannerProduct> {
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
-                    children: const [
+                    children: [
                       Icon(Icons.shopping_cart, color: Colors.white, size: 24),
                       SizedBox(width: 8),
                       Text(
-                        'Added to cart',
+                        'shop_added_to_cart'.tr,
                         style: TextStyle(
                             color: Colors.white, fontWeight: FontWeight.bold),
                       ),
@@ -147,6 +150,20 @@ class _bannerProductState extends State<bannerProduct> {
   }
 
   String _sortLabel = 'Newest First';
+
+  /// Translated label for the sort button (internal value stays English for logic).
+  String get _sortDisplayLabel {
+    switch (_sortLabel) {
+      case 'Price: Low to High':
+        return 'shop_sort_price_low'.tr;
+      case 'Price: High to Low':
+        return 'shop_sort_price_high'.tr;
+      case 'Name: A to Z':
+        return 'shop_sort_name_az'.tr;
+      default:
+        return 'shop_sort_newest'.tr;
+    }
+  }
   bool _sortMenuOpen = false;
 
   Widget _sortMenuButton() {
@@ -158,14 +175,17 @@ class _bannerProductState extends State<bannerProduct> {
             _sortLabel = val;
             _sortMenuOpen = false;
           }),
-      itemBuilder: (_) =>
-      const [
-        PopupMenuItem(value: 'Newest First', child: Text('Newest First')),
+      itemBuilder: (_) => [
         PopupMenuItem(
-            value: 'Price: Low to High', child: Text('Price: Low to High')),
+            value: 'Newest First', child: Text('shop_sort_newest'.tr)),
         PopupMenuItem(
-            value: 'Price: High to Low', child: Text('Price: High to Low')),
-        PopupMenuItem(value: 'Name: A to Z', child: Text('Name: A to Z')),
+            value: 'Price: Low to High',
+            child: Text('shop_sort_price_low'.tr)),
+        PopupMenuItem(
+            value: 'Price: High to Low',
+            child: Text('shop_sort_price_high'.tr)),
+        PopupMenuItem(
+            value: 'Name: A to Z', child: Text('shop_sort_name_az'.tr)),
       ],
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -179,7 +199,7 @@ class _bannerProductState extends State<bannerProduct> {
           children: [
             Expanded(
               child: Text(
-                _sortLabel,
+                _sortDisplayLabel,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.black),
               ),
@@ -353,14 +373,19 @@ class _bannerProductState extends State<bannerProduct> {
     );
 
     // Listen to product list changes and extract brands/categories automatically
-    ever(controller.bannerProductList, (_) {
-      // Reset filters when product list changes
+    int previousLength = 0;
+    ever(controller.bannerProductList, (list) {
+      final appended = list.length > previousLength && previousLength > 0;
+      previousLength = list.length;
       if (mounted) {
-        setState(() {
-          _selectedBrandIds.clear();
-          _selectedCategoryIds.clear();
-          visibleCount = pageSize;
-        });
+        if (!appended) {
+          // New page/query: reset filters and paging.
+          setState(() {
+            _selectedBrandIds.clear();
+            _selectedCategoryIds.clear();
+            visibleCount = pageSize;
+          });
+        }
         _extractBrandsAndCategories();
       }
     });
@@ -413,7 +438,9 @@ class _bannerProductState extends State<bannerProduct> {
     }
 
     final Map<String, String> brandNameMap = {};
+    final Map<String, String> brandNameArMap = {};
     final Map<String, String> categoryNameMap = {};
+    final Map<String, String> categoryNameArMap = {};
 
     for (final product in controller.bannerProductList) {
       if (product is! Map<String, dynamic>) {
@@ -427,6 +454,8 @@ class _bannerProductState extends State<bannerProduct> {
         final brandName = brand['name']?.toString();
         if (brandId != null && brandId.isNotEmpty && brandName != null && brandName.isNotEmpty) {
           brandNameMap[brandId] = brandName;
+          final bAr = brand['nameAr']?.toString() ?? '';
+          if (bAr.trim().isNotEmpty) brandNameArMap[brandId] = bAr;
         }
       } else if (brand is String && brand.isNotEmpty) {
         final brandName = product['brandName']?.toString() ?? 'Unknown Brand';
@@ -440,6 +469,8 @@ class _bannerProductState extends State<bannerProduct> {
         final categoryName = category['name']?.toString();
         if (categoryId != null && categoryId.isNotEmpty && categoryName != null && categoryName.isNotEmpty) {
           categoryNameMap[categoryId] = categoryName;
+          final cAr = category['nameAr']?.toString() ?? '';
+          if (cAr.trim().isNotEmpty) categoryNameArMap[categoryId] = cAr;
         }
       } else if (category is String && category.isNotEmpty) {
         final categoryName = product['categoryName']?.toString() ?? 'Unknown Category';
@@ -447,14 +478,64 @@ class _bannerProductState extends State<bannerProduct> {
       }
     }
 
+    // Arabic fallbacks: product embeds usually lack nameAr, resolve by ID
+    final bool isArBanner = Get.isRegistered<LanguageController>() &&
+        Get.find<LanguageController>().isArabic;
+    if (isArBanner) {
+      try {
+        final hc = Get.find<HomeController>();
+        for (final id in categoryNameMap.keys) {
+          if (categoryNameArMap.containsKey(id)) continue;
+          for (final c in hc.category) {
+            if (c.sId == id && (c.nameAr?.trim().isNotEmpty ?? false)) {
+              categoryNameArMap[id] = c.nameAr!;
+              break;
+            }
+          }
+          if (!categoryNameArMap.containsKey(id)) {
+            for (final s in hc.subcategory) {
+              if (s.sId == id && (s.nameAr?.trim().isNotEmpty ?? false)) {
+                categoryNameArMap[id] = s.nameAr!;
+                break;
+              }
+            }
+          }
+        }
+      } catch (_) {}
+      try {
+        if (Get.isRegistered<BrandController>()) {
+          final bc = Get.find<BrandController>();
+          for (final id in brandNameMap.keys) {
+            if (brandNameArMap.containsKey(id)) continue;
+            for (final b in bc.brandList) {
+              if (b is Map &&
+                  (b['_id']?.toString() ?? '') == id &&
+                  (b['nameAr']?.toString().trim().isNotEmpty ?? false)) {
+                brandNameArMap[id] = b['nameAr'].toString();
+                break;
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     // Convert to sorted lists
     final brandsList = brandNameMap.entries
-        .map((e) => {'id': e.key, 'name': e.value})
+        .map((e) => {
+              'id': e.key,
+              'name': e.value,
+              'nameAr': brandNameArMap[e.key] ?? '',
+            })
         .toList();
     brandsList.sort((a, b) => (a['name'] ?? '').compareTo(b['name'] ?? ''));
 
     final categoriesList = categoryNameMap.entries
-        .map((e) => {'id': e.key, 'name': e.value})
+        .map((e) => {
+              'id': e.key,
+              'name': e.value,
+              'nameAr': categoryNameArMap[e.key] ?? '',
+            })
         .toList();
     categoriesList.sort((a, b) => (a['name'] ?? '').compareTo(b['name'] ?? ''));
 
@@ -564,7 +645,7 @@ class _bannerProductState extends State<bannerProduct> {
         }
 
         if (controller.bannerProductList.isEmpty) {
-          return const Center(child: Text("No products found"));
+          return Center(child: Text('shop_no_products_found'.tr));
         }
 
         // Get sorted products first
@@ -611,12 +692,12 @@ class _bannerProductState extends State<bannerProduct> {
                                   children: [
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
-                                      children: const [
+                                      children: [
                                         Icon(Icons.filter_list,
                                             size: 18, color: Colors.white),
                                         SizedBox(width: 4),
                                         Text(
-                                          'Filter',
+                                          'shop_filter_btn'.tr,
                                           style: TextStyle(
                                             color: Colors.white,
                                             fontSize: 12,
@@ -639,7 +720,7 @@ class _bannerProductState extends State<bannerProduct> {
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            const Icon(Icons.inventory_2,
+                            Icon(Icons.inventory_2,
                                 size: 18, color: kPrimaryColor),
                             const SizedBox(width: 10),
                             Text(
@@ -679,22 +760,42 @@ class _bannerProductState extends State<bannerProduct> {
                 ),
               ),
             ),
-            // Load More reveals locally (server paging disabled when fetching 2.5k)
+            // Load More reveals locally first, then pages the server.
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                 child: Center(
-                  child: (visibleCount < filtered.length)
+                  child: (visibleCount < filtered.length ||
+                          controller.hasMore.value)
                       ? ElevatedButton(
                     style: _webLikeLoadMoreStyle(),
-                    onPressed: () {
-                      final total = filtered.length;
-                      final next = visibleCount + pageSize;
-                      setState(() {
-                        visibleCount = next > total ? total : next;
-                      });
-                    },
-                    child: const Text('Load More'),
+                    onPressed: controller.isLoadingMore.value
+                        ? null
+                        : () async {
+                            if (visibleCount < filtered.length) {
+                              final total = filtered.length;
+                              final next = visibleCount + pageSize;
+                              setState(() {
+                                visibleCount = next > total ? total : next;
+                              });
+                            } else {
+                              await controller.loadMore();
+                              if (mounted) {
+                                setState(() {
+                                  visibleCount +=
+                                      bannerProductController.pageLimit;
+                                });
+                              }
+                            }
+                          },
+                    child: controller.isLoadingMore.value
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text('shop_load_more_btn'.tr),
                   )
                       : const SizedBox.shrink(),
                 ),
