@@ -4,6 +4,7 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   awesome_notifications
+  gtk
   open_file_linux
   printing
   url_launcher_linux

@@ -3,10 +3,12 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  app_links
   awesome_notifications
   connectivity_plus
   firebase_core
   flutter_inappwebview_windows
+  geolocator_windows
   permission_handler_windows
   printing
   share_plus

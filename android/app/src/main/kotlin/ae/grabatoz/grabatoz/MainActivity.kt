@@ -1,4 +1,4 @@
-package ae.grabatoz1.grabatoz1
+package ae.grabatoz.grabatoz
 
 import io.flutter.embedding.android.FlutterActivity
 
